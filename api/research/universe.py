@@ -37,7 +37,7 @@ POINT_IN_TIME_UNIVERSE_PATH = "research_universe_history.csv"
 
 MAJOR_STOCKS_UNIVERSE_PATH = "raw/nifty_500_universe.csv"
 
-NIFTY_50_UNIVERSE_PATH = "raw/nifty_50_universe.csv"
+NIFTY_50_UNIVERSE_PATH = "raw/raw/nifty_50_universe.csv"
 
 
 def _normalise_symbols(dataframe: pd.DataFrame) -> pd.DataFrame:

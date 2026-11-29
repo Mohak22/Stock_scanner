@@ -210,7 +210,24 @@ def _run_design(
         "validation_errors": [],
     }
 
-    return graph.invoke(initial_state)
+    run_config = {
+        "run_name": f"stock_scanner_research_{design_mode}",
+        "tags": [
+            "stock-scanner",
+            "research-workflow",
+            design_mode,
+        ],
+        "metadata": {
+            "workflow": "research_design",
+            "design_mode": design_mode,
+            "session_id": session_id,
+        },
+    }
+    
+    return graph.invoke(
+        initial_state,
+        config=run_config,
+    )
 
 
 def run_initial_research_design(**kwargs):

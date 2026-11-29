@@ -860,42 +860,115 @@ def get_agent_run(session_id: UUID, run_id: UUID) -> dict:
 
 
 def resume_interrupted_runs() -> int:
-    """Recover approved runs after restart; currently single-worker only."""
+    """
+    Recover approved research runs after restart.
+
+    Handles all valid crash windows:
+    - approval persisted, but run not yet queued
+    - run queued, but worker never started
+    - worker started, but process died before completion
+
+    The worker's conditional pending -> running update remains
+    the final execution claim.
+    """
     db = _db()
+
     response = (
         db.table("research_ledger")
-        .select("id,session_id,agent_run_id,approval_status")
-        .eq("approval_status", "approved").execute()
+        .select("id,session_id,agent_run_id,approval_status,status")
+        .eq("approval_status", "approved")
+        .execute()
     )
+
     recovered = 0
+
     for ledger in response.data or []:
         run_id = ledger.get("agent_run_id")
-        if not run_id:
+        session_id = ledger.get("session_id")
+        ledger_id = ledger.get("id")
+
+        if not run_id or not session_id or not ledger_id:
+            logger.error(
+                "Approved ledger has incomplete identifiers: %s",
+                ledger_id,
+            )
             continue
-        run_response = db.table("agent_runs").select("id,status").eq("id", run_id).limit(1).execute()
+
+        run_response = (
+            db.table("agent_runs")
+            .select("id,status")
+            .eq("id", run_id)
+            .eq("session_id", session_id)
+            .limit(1)
+            .execute()
+        )
+
         runs = run_response.data or []
+
         if not runs:
-            logger.error("Approved ledger %s has no run %s.", ledger.get("id"), run_id)
+            logger.error(
+                "Approved ledger %s has no matching run %s.",
+                ledger_id,
+                run_id,
+            )
             continue
-        status = runs[0].get("status")
-        if status == "running":
-            reset = (
-                db.table("agent_runs").update({
+
+        run_status = runs[0].get("status")
+
+        if run_status == "awaiting_approval":
+            # Crash window: ledger approval succeeded, but queueing
+            # the corresponding agent run did not.
+            transition = (
+                db.table("agent_runs")
+                .update({
+                    "status": "pending",
+                    "current_step": "recovered_approved_proposal",
+                    "updated_at": _now(),
+                })
+                .eq("id", run_id)
+                .eq("session_id", session_id)
+                .eq("status", "awaiting_approval")
+                .select("id")
+                .execute()
+            )
+
+            if not transition.data:
+                continue
+
+        elif run_status == "running":
+            # Recover an interrupted worker.
+            transition = (
+                db.table("agent_runs")
+                .update({
                     "status": "pending",
                     "current_step": "recovered_after_restart",
                     "updated_at": _now(),
-                }).eq("id", run_id).eq("status", "running")
-                .select("id").execute()
+                })
+                .eq("id", run_id)
+                .eq("session_id", session_id)
+                .eq("status", "running")
+                .select("id")
+                .execute()
             )
-            if not reset.data:
+
+            if not transition.data:
                 continue
-        elif status != "pending":
+
+        elif run_status != "pending":
+            # Completed, failed, cancelled, or otherwise invalid.
             continue
+
+        # For pending runs, the execution function itself performs
+        # a conditional claim. Duplicate recovery attempts therefore
+        # cannot both execute the same run.
         threading.Thread(
             target=_execute_approved_research,
-            args=(ledger["session_id"], ledger["id"], run_id),
-            daemon=True, name=f"research-recovery-{run_id}",
+            args=(session_id, ledger_id, run_id),
+            daemon=True,
+            name=f"research-recovery-{run_id}",
         ).start()
+
         recovered += 1
+
     logger.info("Recovered %s approved research runs.", recovered)
     return recovered

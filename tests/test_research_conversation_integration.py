@@ -56,7 +56,6 @@ class FakeQuery:
         self.selected_columns = None
 
     def select(self, columns="*", **kwargs):
-        self.operation = "select"
         self.selected_columns = columns
         return self
 
@@ -113,10 +112,53 @@ class FakeQuery:
                 self.table_name, []
             ).append({
                 "payload": self.payload,
-                "filters": self.filters,
+                "filters": dict(self.filters),
             })
-
-            return FakeResponse([])
+        
+            matched = []
+        
+            for row in rows:
+                include = True
+        
+                for key, (operator, expected) in self.filters.items():
+                    actual = row.get(key)
+        
+                    if operator == "eq" and actual != expected:
+                        include = False
+                        break
+        
+                    if operator == "contains":
+                        if not isinstance(actual, dict):
+                            include = False
+                            break
+        
+                        if not all(
+                            actual.get(k) == v
+                            for k, v in expected.items()
+                        ):
+                            include = False
+                            break
+        
+                if include:
+                    row.update(self.payload)
+                    matched.append(row)
+        
+            if self.selected_columns and self.selected_columns != "*":
+                columns = [
+                    column.strip()
+                    for column in self.selected_columns.split(",")
+                ]
+        
+                matched = [
+                    {
+                        key: row[key]
+                        for key in columns
+                        if key in row
+                    }
+                    for row in matched
+                ]
+        
+            return FakeResponse(matched)
 
         matched = []
 
