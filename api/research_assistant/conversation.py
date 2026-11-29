@@ -12,6 +12,7 @@ import logging
 import os
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
@@ -27,6 +28,7 @@ from api.research_workflow.intent_router import (
     build_experiment_context,
     resolve_research_action,
 )
+from api.research_campaigns.service import create_campaign_for_proposal
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -51,6 +53,7 @@ ALLOWED_RESEARCH_ACTIONS = {
 class ChatMessageRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     client_message_id: str = Field(min_length=8, max_length=100)
+    campaign_mode: Literal['auto', 'semi_auto'] = 'auto'
 
 
 def _now() -> str:
@@ -85,6 +88,8 @@ def _build_saved_chat_response(
         "workflow_status": metadata.get("workflow_status"),
         "agent_run_id": metadata.get("agent_run_id"),
         "ledger_id": metadata.get("ledger_id"),
+        "campaign_id": metadata.get("campaign_id"),
+        "campaign_mode": metadata.get("campaign_mode", "auto"),
         "usage": metadata.get("usage", {}),
     }
 
@@ -664,7 +669,7 @@ def chat_with_research_assistant(
         # 1. Check whether this user message was already received.
         existing_user = (
             db.table("chat_messages")
-            .select("id,content")
+            .select("id,content,metadata")
             .eq("session_id", str(session_id))
             .eq("role", "user")
             .contains("metadata", {"client_message_id": client_message_id})
@@ -688,6 +693,12 @@ def chat_with_research_assistant(
                         ),
                     },
                 )
+            saved_metadata = saved_user.get("metadata") or {}
+            if saved_metadata.get("campaign_mode", "auto") != request.campaign_mode:
+                raise HTTPException(
+                    status_code=409,
+                    detail="This client_message_id was already used with a different campaign_mode.",
+                )
         else:
             try:
                 db.table("chat_messages").insert({
@@ -696,6 +707,7 @@ def chat_with_research_assistant(
                     "content": message,
                     "metadata": {
                         "client_message_id": client_message_id,
+                        "campaign_mode": request.campaign_mode,
                     },
                 }).execute()
 
@@ -703,7 +715,7 @@ def chat_with_research_assistant(
                 # A concurrent request may have inserted the message first.
                 existing_user = (
                     db.table("chat_messages")
-                    .select("id,content")
+                    .select("id,content,metadata")
                     .eq("session_id", str(session_id))
                     .eq("role", "user")
                     .contains(
@@ -729,6 +741,12 @@ def chat_with_research_assistant(
                                 "for a different message."
                             ),
                         },
+                    )
+                raced_metadata = rows[0].get("metadata") or {}
+                if raced_metadata.get("campaign_mode", "auto") != request.campaign_mode:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="This client_message_id was already used with a different campaign_mode.",
                     )
 
         # 2. Return an already completed response on retry.
@@ -774,6 +792,7 @@ def chat_with_research_assistant(
         workflow_status = None
         agent_run_id = None
         ledger_id = None
+        campaign_id = None
 
         assistant_text = routed["response"]
         needs_follow_up = routed["needs_follow_up"]
@@ -867,6 +886,20 @@ def chat_with_research_assistant(
                 agent_run_id = persisted.get("agent_run_id")
                 ledger_id = persisted.get("ledger_id")
 
+                if (
+                    workflow_status == "proposal_saved"
+                    and routing["research_action"] == "new_research"
+                ):
+                    campaign = create_campaign_for_proposal(
+                        db=db,
+                        session_id=str(session_id),
+                        ledger_id=str(ledger_id),
+                        run_id=str(agent_run_id),
+                        mode=request.campaign_mode,
+                        research_request_data=workflow_result["validated_request"],
+                    )
+                    campaign_id = str(campaign["id"])
+
                 if workflow_status in {
                     "needs_clarification",
                     "validation_failed",
@@ -902,6 +935,8 @@ def chat_with_research_assistant(
             "workflow_status": workflow_status,
             "agent_run_id": agent_run_id,
             "ledger_id": ledger_id,
+            "campaign_id": campaign_id,
+            "campaign_mode": request.campaign_mode,
             "usage": response_usage,
         }
 
@@ -963,6 +998,8 @@ def chat_with_research_assistant(
             "workflow_status": workflow_status,
             "agent_run_id": agent_run_id,
             "ledger_id": ledger_id,
+            "campaign_id": campaign_id,
+            "campaign_mode": request.campaign_mode,
             "usage": response_usage,
         }
 

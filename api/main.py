@@ -1,3 +1,4 @@
+
 """
 FastAPI entry point for the Research Cockpit.
 """
@@ -49,6 +50,9 @@ if not DEMO_MODE:
         router as research_assistant_router,
         resume_interrupted_runs,
     )
+    from api.research_campaigns.router import (
+        router as research_campaign_router,
+    )
 
 # ======================================================================
 # APPLICATION
@@ -66,7 +70,6 @@ app = FastAPI(
             else "Development Mode: research and integrations are enabled "
             "subject to explicit execution safeguards."
         )
-
     ),
 )
 
@@ -92,7 +95,8 @@ if not DEMO_MODE:
     app.include_router(research_agent_router)
     app.include_router(execution_router)
     app.include_router(research_assistant_router)
-    
+    app.include_router(research_campaign_router)
+
 repository = ResearchDataRepository()
 
 data_revision = repository.get_revision()
@@ -105,6 +109,7 @@ _agent_request_times = defaultdict(deque)
 AGENT_REQUEST_LIMIT = 5
 AGENT_WINDOW_SECONDS = 60
 
+
 @app.on_event("startup")
 def recover_ai_research_runs():
     if not DEMO_MODE:
@@ -115,15 +120,19 @@ def recover_ai_research_runs():
             logging.getLogger(__name__).exception(
                 "AI research recovery failed during startup."
             )
-            
-            
+
+
 @app.middleware("http")
 async def enforce_demo_safety(request: Request, call_next):
     method = request.method.upper()
     path = request.url.path.rstrip("/") or "/"
 
     # In Development Mode, limit the LLM-backed endpoint to 5 calls/minute.
-    if not DEMO_MODE and method == "POST" and path == "/agent/research/suggest":
+    if (
+        not DEMO_MODE
+        and method == "POST"
+        and path == "/agent/research/suggest"
+    ):
         client_ip = (
             request.client.host
             if request.client is not None
@@ -140,6 +149,7 @@ async def enforce_demo_safety(request: Request, call_next):
                 status_code=429,
                 content={"detail": "AI request limit reached; retry later."},
             )
+
         timestamps.append(now)
 
     if DEMO_MODE and method not in {"GET", "HEAD", "OPTIONS"}:
@@ -153,6 +163,7 @@ async def enforce_demo_safety(request: Request, call_next):
         )
 
     return await call_next(request)
+
 
 # ======================================================================
 # SYSTEM
@@ -176,7 +187,6 @@ def root() -> dict[str, str]:
     tags=["system"],
 )
 def health() -> HealthResponse:
-
     status = repository.health()
 
     return HealthResponse(
@@ -202,16 +212,13 @@ def health() -> HealthResponse:
     tags=["data"],
 )
 def available_dates() -> DateRangeResponse:
-
     try:
-
         dates = [
             date.fromisoformat(value)
             for value in repository.list_bhavcopy_dates()
         ]
 
     except RuntimeError as exc:
-
         raise HTTPException(
             status_code=502,
             detail=str(exc),
@@ -235,30 +242,25 @@ def bhavcopy(
         le=10000,
     ),
 ) -> dict:
-
     try:
-
         dataframe = repository.load_bhavcopy(
             start_date.isoformat(),
             end_date.isoformat(),
         )
 
     except ValueError as exc:
-
         raise HTTPException(
             status_code=400,
             detail=str(exc),
         ) from exc
 
     except RuntimeError as exc:
-
         raise HTTPException(
             status_code=502,
             detail=str(exc),
         ) from exc
 
     if dataframe.empty:
-
         return {
             "start_date": start_date,
             "end_date": end_date,
@@ -296,7 +298,6 @@ def bhavcopy(
     tags=["research"],
 )
 def research_features() -> dict:
-
     return {
         "features": get_feature_registry(),
     }
@@ -311,7 +312,6 @@ def research_features() -> dict:
     tags=["research"],
 )
 def research_universe() -> dict:
-
     return get_research_universe()
 
 
@@ -327,9 +327,7 @@ def research_dataset_info(
     start_date: date,
     end_date: date,
 ) -> dict:
-
     if start_date > end_date:
-
         raise HTTPException(
             status_code=400,
             detail=(
@@ -352,9 +350,7 @@ def run_research_background(
     job_id: str,
     request: ResearchRequest,
 ) -> None:
-
     try:
-
         job_store.update(
             job_id,
             status=JobStatus.RUNNING,
@@ -366,7 +362,6 @@ def run_research_background(
             progress: int,
             stage: str,
         ) -> None:
-
             job_store.update(
                 job_id,
                 status=JobStatus.RUNNING,
@@ -389,7 +384,6 @@ def run_research_background(
         )
 
     except HTTPException as exc:
-
         job_store.update(
             job_id,
             status=JobStatus.FAILED,
@@ -399,7 +393,6 @@ def run_research_background(
         )
 
     except Exception as exc:
-
         job_store.update(
             job_id,
             status=JobStatus.FAILED,
@@ -407,6 +400,7 @@ def run_research_background(
             progress=100,
             error=str(exc),
         )
+
 
 # ======================================================================
 # RESEARCH RUN
@@ -416,7 +410,6 @@ def run_research_api(
     request: ResearchRequest,
     background_tasks: BackgroundTasks,
 ):
-
     job = job_store.create()
 
     background_tasks.add_task(
@@ -449,11 +442,9 @@ if not DEMO_MODE:
 def research_job_status(
     job_id: str,
 ) -> dict:
-
     job = job_store.get(job_id)
 
     if job is None:
-
         raise HTTPException(
             status_code=404,
             detail="Research job not found.",
@@ -473,22 +464,18 @@ def research_job_status(
 async def research_job_stream(
     job_id: str,
 ):
-
     job = job_store.get(job_id)
 
     if job is None:
-
         raise HTTPException(
             status_code=404,
             detail="Research job not found.",
         )
 
     async def event_stream():
-
         last_state = None
 
         while True:
-
             current_job = job_store.get(job_id)
 
             if current_job is None:
@@ -506,7 +493,6 @@ async def research_job_stream(
             )
 
             if state_json != last_state:
-
                 yield (
                     "event: progress\n"
                     f"data: {state_json}\n\n"
