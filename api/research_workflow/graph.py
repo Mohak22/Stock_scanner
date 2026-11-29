@@ -220,10 +220,9 @@ def _run_design(
         "metadata": {
             "workflow": "research_design",
             "design_mode": design_mode,
-            "session_id": session_id,
         },
     }
-    
+        
     return graph.invoke(
         initial_state,
         config=run_config,

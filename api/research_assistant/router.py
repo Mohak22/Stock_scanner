@@ -835,12 +835,11 @@ def reject_proposal(
 
 @router.get("/sessions/{session_id}/runs/{run_id}")
 def get_agent_run(session_id: UUID, run_id: UUID) -> dict:
-
     _get_session(session_id)
+    db = _db()
 
     response = (
-        _db()
-        .table("agent_runs")
+        db.table("agent_runs")
         .select("*")
         .eq("id", str(run_id))
         .eq("session_id", str(session_id))
@@ -851,13 +850,37 @@ def get_agent_run(session_id: UUID, run_id: UUID) -> dict:
     rows = response.data or []
 
     if not rows:
-        raise HTTPException(status_code=404, detail="Agent run not found.")
+        raise HTTPException(
+            status_code=404,
+            detail="Agent run not found.",
+        )
+
+    ledger_response = (
+        db.table("research_ledger")
+        .select("id,status,approval_status,decision")
+        .eq("agent_run_id", str(run_id))
+        .eq("session_id", str(session_id))
+        .limit(1)
+        .execute()
+    )
+
+    ledger_rows = ledger_response.data or []
+    ledger = ledger_rows[0] if ledger_rows else None
 
     return {
         "success": True,
         "run": rows[0],
+        "proposal": (
+            {
+                "ledger_id": ledger.get("id"),
+                "status": ledger.get("status"),
+                "approval_status": ledger.get("approval_status"),
+                "decision": ledger.get("decision") or {},
+            }
+            if ledger
+            else None
+        ),
     }
-
 
 def resume_interrupted_runs() -> int:
     """
