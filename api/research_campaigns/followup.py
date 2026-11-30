@@ -1,3 +1,4 @@
+from __future__ import annotations
 # -*- coding: utf-8 -*-
 """
 Created on Mon Nov 30 01:14:46 2026
@@ -5,11 +6,11 @@ Created on Mon Nov 30 01:14:46 2026
 @author: mohak
 """
 
-
+# -*- coding: utf-8 -*-
 """Generate a campaign follow-up proposal using the existing LangGraph Designer."""
 
-from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 from api.research.models import ResearchRequest
@@ -23,21 +24,17 @@ class CampaignFollowUpError(RuntimeError):
     """Raised when a campaign follow-up cannot be safely designed."""
 
 
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
 def build_followup_design(
     *,
     session_id: str,
     campaign: dict[str, Any],
     previous_ledger: dict[str, Any],
 ) -> dict[str, Any]:
-    """
-    Generate one follow-up proposal from a completed campaign experiment.
-
-    This function:
-    - Requires a completed, approved previous ledger entry.
-    - Uses the existing LangGraph follow-up Designer.
-    - Passes only development and validation evidence.
-    - Does not execute, approve, or persist the proposal.
-    """
+    """Generate a follow-up proposal using development/validation evidence only."""
 
     if previous_ledger.get("status") != "completed":
         raise CampaignFollowUpError(
@@ -56,16 +53,16 @@ def build_followup_design(
             "The previous ledger entry has no valid proposal."
         )
 
-    previous_request_data = proposal_data.get("research_request")
+    request_data = proposal_data.get("research_request")
 
-    if not isinstance(previous_request_data, dict):
+    if not isinstance(request_data, dict):
         raise CampaignFollowUpError(
             "The previous proposal has no ResearchRequest."
         )
 
     try:
         previous_request = ResearchRequest.model_validate(
-            previous_request_data
+            request_data
         )
     except Exception as exc:
         raise CampaignFollowUpError(
@@ -82,35 +79,38 @@ def build_followup_design(
     )
 
     previous_ledger_id = previous_ledger.get("id")
+    campaign_id = campaign.get("id")
 
     if not previous_ledger_id:
         raise CampaignFollowUpError(
             "The previous ledger entry has no ID."
         )
 
-    campaign_id = campaign.get("id")
-
     if not campaign_id:
         raise CampaignFollowUpError(
             "The campaign has no ID."
         )
 
+    started_at = _now()
+
     user_message = (
         "Design the next controlled experiment in this approved research "
-        "campaign. Use only the supplied development and validation "
-        "evidence. Do not use, infer, request, or attempt to optimise "
-        "against final-holdout results. Preserve the campaign's original "
-        "hypothesis family, research universe, and protected time periods. "
-        "Propose a meaningful next experiment only if the evidence "
-        "supports one. If no defensible next experiment exists, ask for "
-        "clarification rather than inventing a research direction."
+        "campaign. Use only supplied development and validation evidence. "
+        "Do not use, infer, request, or optimise against final-holdout "
+        "results. Preserve the original hypothesis family, research "
+        "universe, and protected time periods. Propose a meaningful next "
+        "experiment only if evidence supports one. If no defensible next "
+        "experiment exists, request clarification rather than inventing "
+        "a direction."
     )
 
     result = run_follow_up_research_design(
         session_id=str(session_id),
         user_message=user_message,
         conversation_history=[],
-        prior_research_request=previous_request.model_dump(mode="json"),
+        prior_research_request=previous_request.model_dump(
+            mode="json"
+        ),
         evidence_summary=evidence,
         previous_experiment_id=(
             str(previous_experiment_id)
@@ -131,8 +131,8 @@ def build_followup_design(
             f"Unexpected follow-up Designer status: {status!r}"
         )
 
-    # Return only the fields needed by the campaign orchestrator.
-    # Persistence and approval remain separate steps.
+    usage = result.get("usage") or {}
+
     return {
         "status": status,
         "campaign_id": str(campaign_id),
@@ -151,5 +151,28 @@ def build_followup_design(
         "validated_request": result.get("validated_request"),
         "validation_errors": result.get("validation_errors") or [],
         "assistant_message": result.get("assistant_message", ""),
-        "usage": result.get("usage") or {},
+        "usage": usage,
+        "started_at": started_at,
+        "provider": result.get("provider") or "gemini",
+        "model": result.get("model"),
+        "tokens_used": int(
+            usage.get("total_tokens")
+            or result.get("tokens_used")
+            or 0
+        ),
+        "input_data": result.get("input_data") or {
+            "campaign_id": str(campaign_id),
+            "previous_ledger_id": str(previous_ledger_id),
+            "evidence_stages": [
+                "development",
+                "validation",
+            ],
+        },
+        "output_data": result.get("output_data") or {
+            "status": status,
+            "research_question": result.get(
+                "research_question", ""
+            ),
+            "hypothesis": result.get("hypothesis", ""),
+        },
     }

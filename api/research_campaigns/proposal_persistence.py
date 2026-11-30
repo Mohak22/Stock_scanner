@@ -1,15 +1,14 @@
+from __future__ import annotations
 # -*- coding: utf-8 -*-
 """
 Created on Mon Nov 30 01:16:12 2026
 
 @author: mohak
 """
-
-
+# -*- coding: utf-8 -*-
 """Persist a validated follow-up proposal within an existing campaign."""
 
-from __future__ import annotations
-
+from datetime import datetime, timezone
 from uuid import NAMESPACE_URL, uuid5
 
 from api.research.models import ResearchRequest
@@ -30,6 +29,10 @@ class CampaignProposalPersistenceError(RuntimeError):
     """Raised when a campaign follow-up cannot be persisted safely."""
 
 
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
 def _first_row(data):
     if isinstance(data, list) and data:
         return data[0]
@@ -38,10 +41,16 @@ def _first_row(data):
         if "ledger_id" in data or "agent_run_id" in data:
             return data
 
-        for key in ("result", "data", "persist_langgraph_proposal_idempotent"):
+        for key in (
+            "result",
+            "data",
+            "persist_langgraph_proposal_idempotent",
+        ):
             nested = data.get(key)
+
             if isinstance(nested, list) and nested:
                 return nested[0]
+
             if isinstance(nested, dict):
                 return nested
 
@@ -58,6 +67,7 @@ def _get_ledger(db, ledger_id: str) -> dict:
         .limit(1)
         .execute()
     )
+
     rows = response.data or []
 
     if not rows:
@@ -70,6 +80,7 @@ def _get_ledger(db, ledger_id: str) -> dict:
 
 def _parent_experiment_id(previous_ledger: dict):
     decision = previous_ledger.get("decision") or {}
+
     return (
         previous_ledger.get("github_experiment_id")
         or decision.get("experiment_id")
@@ -89,10 +100,12 @@ def persist_campaign_followup_proposal(
         )
 
     campaign = get_campaign(db, str(campaign_id))
-    if not campaign:
-        raise CampaignProposalPersistenceError("Campaign not found.")
 
-    if campaign.get("status") in {"completed", "stopped", "failed"}:
+    if campaign.get("status") in {
+        "completed",
+        "stopped",
+        "failed",
+    }:
         raise CampaignProposalPersistenceError(
             "Cannot add a proposal to a terminal campaign."
         )
@@ -106,22 +119,21 @@ def persist_campaign_followup_proposal(
             "Campaign is not ready for a follow-up proposal."
         )
 
-    max_experiments = int(campaign.get("max_experiments", 3))
+    maximum = int(campaign.get("max_experiments", 3))
     completed = int(campaign.get("completed_experiments", 0))
     trial_number = completed + 1
 
     validate_campaign_capacity(
         completed_experiments=completed,
-        max_experiments=max_experiments,
+        max_experiments=maximum,
         next_trial_number=trial_number,
     )
 
-    # LangGraph returns validated_request. Agent2Proposal expects
-    # research_request. Accept either to keep the boundary explicit.
     request_data = (
         designer_result.get("validated_request")
         or designer_result.get("research_request")
     )
+
     if not request_data:
         raise CampaignProposalPersistenceError(
             "Designer result is missing its validated research request."
@@ -130,6 +142,7 @@ def persist_campaign_followup_proposal(
     research_request = ResearchRequest.model_validate(request_data)
 
     previous_ledger_id = campaign.get("current_ledger_id")
+
     if not previous_ledger_id:
         raise CampaignProposalPersistenceError(
             "Campaign has no current ledger entry for follow-up lineage."
@@ -150,6 +163,7 @@ def persist_campaign_followup_proposal(
     previous_request_data = (
         (previous_ledger.get("proposal") or {}).get("research_request")
     )
+
     if not previous_request_data:
         raise CampaignProposalPersistenceError(
             "The parent ledger entry has no stored research request."
@@ -164,11 +178,32 @@ def persist_campaign_followup_proposal(
         proposed_request=research_request,
     )
 
-    proposed_family = resolve_hypothesis_family(research_request)
-    if proposed_family != campaign.get("hypothesis_family"):
+    family = resolve_hypothesis_family(research_request)
+
+    if family != campaign.get("hypothesis_family"):
         raise CampaignIntegrityError(
             "The proposed experiment falls outside the campaign's "
             "original hypothesis family. Start a separate campaign."
+        )
+
+    required = (
+        "research_question",
+        "hypothesis",
+        "rationale",
+        "expected_learning",
+        "experiment_type",
+    )
+
+    missing = [
+        field
+        for field in required
+        if not designer_result.get(field)
+    ]
+
+    if missing:
+        raise CampaignProposalPersistenceError(
+            "Designer result is missing required proposal fields: "
+            + ", ".join(missing)
         )
 
     proposal = Agent2Proposal(
@@ -181,21 +216,19 @@ def persist_campaign_followup_proposal(
         research_request=research_request,
         parent_experiment_id=_parent_experiment_id(previous_ledger),
     )
+
     proposal_data = proposal.model_dump(mode="json")
 
-    client_message_id = f"campaign-{campaign_id}-trial-{trial_number}"
+    client_message_id = (
+        f"campaign-{campaign_id}-trial-{trial_number}"
+    )
+
     run_id = str(
         uuid5(
             NAMESPACE_URL,
             f"stock-scanner:{campaign_id}:trial:{trial_number}",
         )
     )
-
-    started_at = designer_result.get("started_at")
-    if not started_at:
-        raise CampaignProposalPersistenceError(
-            "Designer result is missing started_at."
-        )
 
     rpc_response = db.rpc(
         "persist_langgraph_proposal_idempotent",
@@ -210,9 +243,11 @@ def persist_campaign_followup_proposal(
             ),
             "p_input_data": designer_result.get("input_data") or {},
             "p_output_data": designer_result.get("output_data") or {
-                "proposal": proposal_data,
+                "proposal": proposal_data
             },
-            "p_started_at": started_at,
+            "p_started_at": (
+                designer_result.get("started_at") or _now()
+            ),
             "p_hypothesis": proposal.hypothesis,
             "p_proposal": proposal_data,
             "p_client_message_id": client_message_id,
@@ -225,6 +260,7 @@ def persist_campaign_followup_proposal(
         persisted.get("ledger_id")
         or persisted.get("research_ledger_id")
     )
+
     persisted_run_id = (
         persisted.get("agent_run_id")
         or persisted.get("run_id")
@@ -236,13 +272,14 @@ def persist_campaign_followup_proposal(
             "Persistence RPC did not return a ledger_id."
         )
 
-    # Always retry this link. It repairs the case where the idempotent
-    # RPC succeeded but the campaign update failed on an earlier attempt.
     campaign_link = append_campaign_ledger(
         db=db,
         campaign_id=str(campaign_id),
         ledger_id=str(ledger_id),
-        research_request_data=research_request.model_dump(mode="json"),
+        trial_number=trial_number,
+        research_request_data=research_request.model_dump(
+            mode="json"
+        ),
     )
 
     return {
