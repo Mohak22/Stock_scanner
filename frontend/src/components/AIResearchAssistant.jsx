@@ -95,7 +95,8 @@ function ProposalCard({
   const ledgerId = metadata.ledger_id
   const runId = metadata.agent_run_id
   const workflowStatus = metadata.workflow_status
-
+  const campaignId = metadata.campaign_id
+  const campaignMode = metadata.campaign_mode
   const [acknowledgeDevelopmentOnly, setAcknowledgeDevelopmentOnly] =
     useState(false)
 
@@ -217,6 +218,15 @@ function ProposalCard({
           <span>Agent run ID</span>
           <code>{runId}</code>
         </div>
+        {campaignId && (
+          <div>
+            <span>Campaign</span>
+            <code>{campaignId}</code>
+            <span>
+              Mode: {campaignMode === 'auto' ? 'Auto' : 'Semi-auto'}
+            </span>
+          </div>
+        )}
       </div>
 
       {actionError && (
@@ -309,6 +319,7 @@ export default function AIResearchAssistant() {
   const [initializing, setInitializing] = useState(true)
   const [error, setError] = useState('')
   const [runStatuses, setRunStatuses] = useState({})
+  const [campaignMode, setCampaignMode] = useState('auto')
 
   const conversationRef = useRef(null)
   const inputRef = useRef(null)
@@ -499,7 +510,8 @@ export default function AIResearchAssistant() {
           method: 'POST',
           body: JSON.stringify({
             message,
-            client_message_id: clientMessageId
+            client_message_id: clientMessageId,
+            campaign_mode: campaignMode
           })
         }
       )
@@ -956,6 +968,22 @@ export default function AIResearchAssistant() {
             />
 
             <div className="ai-chat-composer-bottom">
+              <div className="ai-campaign-mode">
+                <label htmlFor="campaign-mode">Campaign mode</label>
+                <select
+                  id="campaign-mode"
+                  value={campaignMode}
+                  onChange={(event) => {
+                    pendingMessageIdRef.current = null
+                    setCampaignMode(event.target.value)
+                  }}
+                  disabled={loading || actionBusy}
+                >
+                  <option value="auto">Auto — up to 3 experiments</option>
+                  <option value="semi_auto">Semi-auto — approve each experiment</option>
+                </select>
+              </div>
+
               <span>Enter to send · Shift + Enter for a new line</span>
 
               <button

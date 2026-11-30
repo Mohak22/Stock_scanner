@@ -1,3 +1,5 @@
+
+from __future__ import annotations
 # -*- coding: utf-8 -*-
 """
 Created on Mon Nov 30 01:12:00 2026
@@ -8,7 +10,6 @@ Created on Mon Nov 30 01:12:00 2026
 
 """API endpoints for persistent research campaigns."""
 
-from __future__ import annotations
 
 import logging
 from typing import Any

@@ -1,3 +1,5 @@
+
+from __future__ import annotations
 # -*- coding: utf-8 -*-
 """
 Created on Mon Nov 30 01:18:01 2026
@@ -8,7 +10,6 @@ Created on Mon Nov 30 01:18:01 2026
 
 """Deterministic integrity checks for research campaign follow-ups."""
 
-from __future__ import annotations
 
 from typing import Any
 

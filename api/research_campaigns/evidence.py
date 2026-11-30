@@ -1,3 +1,5 @@
+
+from __future__ import annotations
 # -*- coding: utf-8 -*-
 """
 Created on Mon Nov 30 01:14:20 2026
@@ -8,7 +10,6 @@ Created on Mon Nov 30 01:14:20 2026
 
 """Evidence preparation and holdout protection for research campaigns."""
 
-from __future__ import annotations
 
 from copy import deepcopy
 from typing import Any

@@ -1,3 +1,4 @@
+from __future__ import annotations
 # -*- coding: utf-8 -*-
 """
 Created on Mon Nov 30 01:15:54 2026
@@ -8,7 +9,7 @@ Created on Mon Nov 30 01:15:54 2026
 
 """Deterministic campaign progression policy."""
 
-from __future__ import annotations
+
 
 from typing import Any
 
