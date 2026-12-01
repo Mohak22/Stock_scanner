@@ -56,7 +56,6 @@ class FakeQuery:
         self.selected_columns = None
 
     def select(self, columns="*", **kwargs):
-        self.operation = "select"
         self.selected_columns = columns
         return self
 
@@ -99,6 +98,14 @@ class FakeQuery:
 
             for payload in payloads:
                 row = dict(payload)
+            
+                # Simulate the database-generated primary key.
+                if self.table_name == "research_campaigns":
+                    row.setdefault(
+                        "id",
+                        f"campaign-test-{len(rows) + 1:03d}"
+                    )
+            
                 rows.append(row)
                 inserted.append(row)
 
@@ -113,10 +120,53 @@ class FakeQuery:
                 self.table_name, []
             ).append({
                 "payload": self.payload,
-                "filters": self.filters,
+                "filters": dict(self.filters),
             })
-
-            return FakeResponse([])
+        
+            matched = []
+        
+            for row in rows:
+                include = True
+        
+                for key, (operator, expected) in self.filters.items():
+                    actual = row.get(key)
+        
+                    if operator == "eq" and actual != expected:
+                        include = False
+                        break
+        
+                    if operator == "contains":
+                        if not isinstance(actual, dict):
+                            include = False
+                            break
+        
+                        if not all(
+                            actual.get(k) == v
+                            for k, v in expected.items()
+                        ):
+                            include = False
+                            break
+        
+                if include:
+                    row.update(self.payload)
+                    matched.append(row)
+        
+            if self.selected_columns and self.selected_columns != "*":
+                columns = [
+                    column.strip()
+                    for column in self.selected_columns.split(",")
+                ]
+        
+                matched = [
+                    {
+                        key: row[key]
+                        for key in columns
+                        if key in row
+                    }
+                    for row in matched
+                ]
+        
+            return FakeResponse(matched)
 
         matched = []
 
@@ -443,6 +493,24 @@ def test_new_research_invokes_initial_graph_and_saves_pending_proposal(
     assert result["workflow_status"] == "proposal_saved"
     assert result["agent_run_id"]
     assert result["ledger_id"] == "ledger-test-001"
+    # Initial proposal must be linked to a newly created campaign.
+    assert result["campaign_id"] == "campaign-test-001"
+    assert result["campaign_mode"] == "auto"
+    
+    campaigns = db.tables["research_campaigns"]
+    assert len(campaigns) == 1
+    
+    campaign = campaigns[0]
+    assert campaign["status"] == "awaiting_approval"
+    assert campaign["mode"] == "auto"
+    assert campaign["max_experiments"] == 3
+    assert campaign["completed_experiments"] == 0
+    assert campaign["current_ledger_id"] == "ledger-test-001"
+    
+    # Verify the proposal ledger is linked to the campaign.
+    updated_ledger = db.tables["research_ledger"][0]
+    assert updated_ledger["campaign_id"] == campaign["id"]
+    assert updated_ledger["trial_number"] == 1
 
     ledger_rows = db.inserts["research_ledger"]
     assert len(ledger_rows) == 1

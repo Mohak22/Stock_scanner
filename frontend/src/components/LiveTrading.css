@@ -431,3 +431,24 @@
         flex-direction: column;
     }
 }
+
+.ai-campaign-mode {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ai-campaign-mode label {
+  color: #8ba5b7;
+  font-size: 10px;
+}
+
+.ai-campaign-mode select {
+  padding: 7px 9px;
+  border: 1px solid #31536a;
+  border-radius: 6px;
+  background: #10283a;
+  color: #c9e1ed;
+  font-size: 10px;
+}

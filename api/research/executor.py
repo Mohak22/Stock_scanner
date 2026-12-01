@@ -24,6 +24,9 @@ from api.research.universe import (
     validate_bhavcopy_session_coverage,
     apply_nifty_50_universe,
 )
+from api.research.universe_resolver import (
+    resolve_classification_value,
+)
 from research.engine.cost_model import apply_transaction_costs
 from research.engine.random_baseline import build_random_baseline
 from research.engine.feature_engine import calculate_features
@@ -784,6 +787,7 @@ def execute_research(
                 detail=str(exc),
             ) from exc
 
+
     elif request.universe.type in {
         "macro_sector",
         "sector",
@@ -792,68 +796,52 @@ def execute_research(
     }:
 
         try:
+            research_universe = load_research_universe_dataframe()
 
-            research_universe = (
-                load_research_universe_dataframe()
+            selected_value = resolve_classification_value(
+                dataframe=research_universe,
+                universe_type=request.universe.type,
+                requested_value=request.universe.value or "",
             )
 
-        except ValueError as exc:
+            selected_symbols = set(
+                research_universe.loc[
+                    research_universe[
+                        {
+                            "macro_sector": "MACRO_ECONOMIC_SECTOR",
+                            "sector": "SECTOR",
+                            "industry": "INDUSTRY",
+                            "basic_industry": "BASIC_INDUSTRY",
+                        }[request.universe.type]
+                    ]
+                    .astype(str)
+                    .str.strip()
+                    == selected_value,
+                    "SYMBOL",
+                ]
+            )
 
+            if not selected_symbols:
+                raise ValueError(
+                    f"No stocks are mapped to '{selected_value}'."
+                )
+
+            data = data[
+                data["SYMBOL"].isin(selected_symbols)
+            ].copy()
+
+        except ValueError as exc:
             raise HTTPException(
-                status_code=500,
+                status_code=400,
                 detail=str(exc),
             ) from exc
 
         except RuntimeError as exc:
-
             raise HTTPException(
                 status_code=502,
                 detail=str(exc),
             ) from exc
 
-        column_map = {
-            "macro_sector":
-                "MACRO_ECONOMIC_SECTOR",
-            "sector":
-                "SECTOR",
-            "industry":
-                "INDUSTRY",
-            "basic_industry":
-                "BASIC_INDUSTRY",
-        }
-
-        column = column_map[
-            request.universe.type
-        ]
-
-        selected_value = (
-            request.universe.value or ""
-        ).strip()
-
-        if not selected_value:
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "A value is required for "
-                    f"{request.universe.type}."
-                ),
-            )
-
-        selected_symbols = set(
-            research_universe.loc[
-                research_universe[column]
-                .astype(str)
-                .str.strip()
-                == selected_value,
-                "SYMBOL",
-            ]
-        )
-
-        data = data[
-            data["SYMBOL"].isin(
-                selected_symbols
-            )
-        ].copy()
 
     elif request.universe.type == "major_stocks":
 

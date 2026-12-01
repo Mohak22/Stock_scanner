@@ -24,7 +24,7 @@ async function api(path, options = {}) {
       typeof detail === 'string'
         ? detail
         : detail?.message ||
-          JSON.stringify(detail || `Request failed (${response.status})`)
+        JSON.stringify(detail || `Request failed (${response.status})`)
 
     const error = new Error(message)
     error.code = detail?.code || 'REQUEST_FAILED'
@@ -86,6 +86,7 @@ function MarkdownMessage({ content }) {
 function ProposalCard({
   message,
   busy,
+  runStatuses,
   onApprove,
   onReject,
   onRefresh
@@ -94,7 +95,8 @@ function ProposalCard({
   const ledgerId = metadata.ledger_id
   const runId = metadata.agent_run_id
   const workflowStatus = metadata.workflow_status
-
+  const campaignId = metadata.campaign_id
+  const campaignMode = metadata.campaign_mode
   const [acknowledgeDevelopmentOnly, setAcknowledgeDevelopmentOnly] =
     useState(false)
 
@@ -107,6 +109,44 @@ function ProposalCard({
   if (workflowStatus !== 'proposal_saved' || !ledgerId || !runId) {
     return <MarkdownMessage content={message.content} />
   }
+
+  const persisted = runStatuses[runId]
+  const runState = persisted?.run?.status
+  const approvalState = persisted?.proposal?.approval_status
+
+  const effectiveStatus =
+    approvalState === 'rejected'
+      ? 'rejected'
+      : runState === 'completed'
+        ? 'completed'
+        : runState === 'failed'
+          ? 'failed'
+          : runState === 'cancelled'
+            ? 'cancelled'
+            : runState === 'running'
+              ? 'running'
+              : approvalState === 'approved' &&
+                ['pending', 'awaiting_approval'].includes(runState)
+                ? 'approved'
+                : runState === 'awaiting_approval'
+                  ? 'awaiting_approval'
+                  : runState || 'unknown'
+
+  const statusLabels = {
+    awaiting_approval: 'PENDING APPROVAL',
+    approved: 'APPROVED / QUEUED',
+    pending: 'QUEUED',
+    running: 'RUNNING',
+    completed: 'COMPLETED',
+    failed: 'FAILED',
+    cancelled: 'CANCELLED',
+    rejected: 'REJECTED',
+    unknown: 'STATUS UNKNOWN'
+  }
+
+  const canDecide =
+    approvalState === 'pending' &&
+    runState === 'awaiting_approval'
 
   async function handleApprove() {
     setActionError('')
@@ -153,10 +193,16 @@ function ProposalCard({
       <div className="ai-proposal-card-header">
         <div>
           <span className="ai-proposal-eyebrow">RESEARCH PROPOSAL</span>
-          <h3>Experiment awaiting your decision</h3>
+          <h3>
+            {effectiveStatus === 'awaiting_approval'
+              ? 'Experiment awaiting your decision'
+              : 'Research experiment'}
+          </h3>
         </div>
 
-        <span className="ai-proposal-status">PENDING APPROVAL</span>
+        <span className="ai-proposal-status">
+          {statusLabels[effectiveStatus] || effectiveStatus.toUpperCase()}
+        </span>
       </div>
 
       <div className="ai-proposal-content">
@@ -172,6 +218,15 @@ function ProposalCard({
           <span>Agent run ID</span>
           <code>{runId}</code>
         </div>
+        {campaignId && (
+          <div>
+            <span>Campaign</span>
+            <code>{campaignId}</code>
+            <span>
+              Mode: {campaignMode === 'auto' ? 'Auto' : 'Semi-auto'}
+            </span>
+          </div>
+        )}
       </div>
 
       {actionError && (
@@ -203,28 +258,31 @@ function ProposalCard({
       )}
 
       <div className="ai-proposal-actions">
-        <button
-          type="button"
-          className="ai-proposal-approve"
-          onClick={handleApprove}
-          disabled={
-            busy ||
-            (requiresDevelopmentAcknowledgement &&
-              !acknowledgeDevelopmentOnly) ||
-            Boolean(actionStatus)
-          }
-        >
-          {busy ? 'Processing…' : 'Approve proposal'}
-        </button>
+        {canDecide && (
+          <>
+            <button
+              type="button"
+              className="ai-proposal-approve"
+              onClick={handleApprove}
+              disabled={
+                busy ||
+                (requiresDevelopmentAcknowledgement &&
+                  !acknowledgeDevelopmentOnly)
+              }
+            >
+              {busy ? 'Processing…' : 'Approve proposal'}
+            </button>
 
-        <button
-          type="button"
-          className="ai-proposal-reject"
-          onClick={handleReject}
-          disabled={busy || Boolean(actionStatus)}
-        >
-          Reject
-        </button>
+            <button
+              type="button"
+              className="ai-proposal-reject"
+              onClick={handleReject}
+              disabled={busy}
+            >
+              Reject
+            </button>
+          </>
+        )}
 
         <button
           type="button"
@@ -237,8 +295,15 @@ function ProposalCard({
       </div>
 
       <p className="ai-proposal-disclaimer">
-        Approval queues the existing deterministic research pipeline.
-        The proposal itself has not been executed.
+        {effectiveStatus === 'awaiting_approval'
+          ? 'This proposal has not been executed. Approval queues the deterministic research pipeline.'
+          : effectiveStatus === 'rejected'
+            ? 'This proposal was rejected and will not be executed.'
+            : effectiveStatus === 'completed'
+              ? 'The deterministic research execution has completed.'
+              : effectiveStatus === 'failed'
+                ? 'The research execution failed. Check the backend logs for details.'
+                : 'The proposal decision and execution state are retrieved from the backend.'}
       </p>
     </div>
   )
@@ -254,6 +319,7 @@ export default function AIResearchAssistant() {
   const [initializing, setInitializing] = useState(true)
   const [error, setError] = useState('')
   const [runStatuses, setRunStatuses] = useState({})
+  const [campaignMode, setCampaignMode] = useState('auto')
 
   const conversationRef = useRef(null)
   const inputRef = useRef(null)
@@ -266,7 +332,40 @@ export default function AIResearchAssistant() {
       `/ai-research/sessions/${sessionId}/messages`
     )
 
-    setMessages(data.messages || [])
+    const rows = data.messages || []
+    setMessages(rows)
+
+    const runIds = [
+      ...new Set(
+        rows
+          .filter(
+            (message) =>
+              message.role === 'assistant' &&
+              message.metadata?.workflow_status === 'proposal_saved' &&
+              message.metadata?.agent_run_id
+          )
+          .map((message) => message.metadata.agent_run_id)
+      )
+    ]
+
+    const statuses = await Promise.all(
+      runIds.map(async (runId) => {
+        try {
+          const result = await api(
+            `/ai-research/sessions/${sessionId}/runs/${runId}`
+          )
+
+          return [runId, result]
+        } catch {
+          return null
+        }
+      })
+    )
+
+    setRunStatuses((current) => ({
+      ...current,
+      ...Object.fromEntries(statuses.filter(Boolean))
+    }))
   }, [])
 
   const loadSessions = useCallback(async () => {
@@ -411,7 +510,8 @@ export default function AIResearchAssistant() {
           method: 'POST',
           body: JSON.stringify({
             message,
-            client_message_id: clientMessageId
+            client_message_id: clientMessageId,
+            campaign_mode: campaignMode
           })
         }
       )
@@ -425,7 +525,7 @@ export default function AIResearchAssistant() {
       setInput(message)
 
       if (sessionId) {
-        await loadMessages(sessionId).catch(() => {})
+        await loadMessages(sessionId).catch(() => { })
       }
     } finally {
       setLoading(false)
@@ -453,12 +553,10 @@ export default function AIResearchAssistant() {
         }
       )
 
-      setRunStatuses((current) => ({
-        ...current,
-        [result.agent_run_id]: 'pending'
-      }))
+      if (result.agent_run_id) {
+        await refreshRunStatus(result.agent_run_id)
+      }
 
-      await refreshRunStatus(result.agent_run_id)
       await loadMessages(activeSessionId)
     } finally {
       setActionBusy(false)
@@ -501,14 +599,12 @@ export default function AIResearchAssistant() {
         `/ai-research/sessions/${activeSessionId}/runs/${runId}`
       )
 
-      const run = result.run
-
       setRunStatuses((current) => ({
         ...current,
-        [runId]: run.status
+        [runId]: result
       }))
 
-      return run.status
+      return result
     } catch (err) {
       setError(`Could not refresh research status: ${err.message}`)
       return null
@@ -686,9 +782,8 @@ export default function AIResearchAssistant() {
           {sessions.map((session) => (
             <button
               key={session.id}
-              className={`ai-chat-session ${
-                session.id === activeSessionId ? 'active' : ''
-              }`}
+              className={`ai-chat-session ${session.id === activeSessionId ? 'active' : ''
+                }`}
               onClick={() => selectSession(session.id)}
               disabled={loading || actionBusy}
             >
@@ -783,15 +878,14 @@ export default function AIResearchAssistant() {
               {messages.map((message) => {
                 const metadata = message.metadata || {}
                 const runStatus = metadata.agent_run_id
-                  ? runStatuses[metadata.agent_run_id]
+                  ? runStatuses[metadata.agent_run_id]?.run?.status
                   : null
 
                 return (
                   <article
                     key={message.id}
-                    className={`ai-chat-message ${
-                      message.role === 'user' ? 'user' : 'assistant'
-                    }`}
+                    className={`ai-chat-message ${message.role === 'user' ? 'user' : 'assistant'
+                      }`}
                   >
                     <div className="ai-chat-avatar">
                       {message.role === 'user' ? 'YOU' : 'AI'}
@@ -813,6 +907,7 @@ export default function AIResearchAssistant() {
                           <ProposalCard
                             message={message}
                             busy={actionBusy}
+                            runStatuses={runStatuses}
                             onApprove={handleApprove}
                             onReject={handleReject}
                             onRefresh={refreshRunStatus}
@@ -873,6 +968,22 @@ export default function AIResearchAssistant() {
             />
 
             <div className="ai-chat-composer-bottom">
+              <div className="ai-campaign-mode">
+                <label htmlFor="campaign-mode">Campaign mode</label>
+                <select
+                  id="campaign-mode"
+                  value={campaignMode}
+                  onChange={(event) => {
+                    pendingMessageIdRef.current = null
+                    setCampaignMode(event.target.value)
+                  }}
+                  disabled={loading || actionBusy}
+                >
+                  <option value="auto">Auto — up to 3 experiments</option>
+                  <option value="semi_auto">Semi-auto — approve each experiment</option>
+                </select>
+              </div>
+
               <span>Enter to send · Shift + Enter for a new line</span>
 
               <button

@@ -1,48 +1,101 @@
+
+from __future__ import annotations
 # -*- coding: utf-8 -*-
 """
 Created on Mon Nov 16 14:34:18 2026
 
 @author: mohak
+
+
+AI Research Assistant API
+-------------------------
+Includes:
+- Research proposal generation and validation
+- Human approval and rejection
+- Deterministic experiment execution
+- GitHub experiment persistence
+- Evidence interpretation
+- Persistent research campaign orchestration
+- Auto and semi-auto campaign modes
+- Campaign recovery after application restart
+
+The deterministic Python research executor remains the source of truth.
+The LLM is used only for proposal design and evidence interpretation.
 """
 
 
-from __future__ import annotations
-
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
-from typing import Any
+from typing import Any, Literal
 import threading
+import logging
+
 from fastapi import APIRouter, HTTPException, BackgroundTasks
 from pydantic import BaseModel, Field
 
 from api.integrations.supabase_client import get_supabase_client
 from api.research.models import ResearchRequest
+
 from api.research_agent.agent import (
     propose_next_experiment,
     get_agent_provider,
 )
+
 from api.research_agent.guardrails import (
     Agent2GuardrailError,
     validate_agent_2_proposal,
 )
+
 from api.research_agent.models import Agent2Request
-from api.research_assistant.conversation import router as conversation_router
+
+from api.research_assistant.conversation import (
+    router as conversation_router,
+)
+
 from api.data.github_data import ResearchDataRepository
+
 from api.research.executor import execute_research
+
 from api.research.experiment_api import (
     SaveExperimentRequest,
     save_experiment,
 )
 
-import logging
+from api.research_campaigns.service import (
+    create_campaign_for_proposal,
+    get_campaign,
+    update_campaign,
+)
+
+# Campaign modules
+from api.research_campaigns.service import (
+    get_campaign,
+    update_campaign,
+)
+
+from api.research_campaigns.followup import (
+    build_followup_design,
+)
+
+from api.research_campaigns.policy import (
+    decide_campaign_next_step,
+)
+
+from api.research_campaigns.proposal_persistence import (
+    persist_campaign_followup_proposal,
+)
+
 
 logger = logging.getLogger(__name__)
+
 
 router = APIRouter(
     prefix="/ai-research",
     tags=["ai-research-assistant"],
 )
+
 router.include_router(conversation_router)
+
 
 # ============================================================
 # REQUEST MODELS
@@ -60,6 +113,7 @@ class ProposalRequest(BaseModel):
     research_question: str = Field(min_length=5, max_length=1000)
     hypothesis: str = Field(min_length=5, max_length=1000)
     base_research_request: ResearchRequest
+    campaign_mode: Literal["auto", "semi_auto"] = "semi_auto"
 
 
 class ApprovalRequest(BaseModel):
@@ -67,10 +121,14 @@ class ApprovalRequest(BaseModel):
 
 
 class RejectionRequest(BaseModel):
-    reason: str = Field(default="Rejected by user", max_length=1000)
-    
+    reason: str = Field(
+        default="Rejected by user",
+        max_length=1000,
+    )
+
+
 # ============================================================
-# HELPERS
+# GENERAL HELPERS
 # ============================================================
 
 def _now() -> str:
@@ -83,8 +141,12 @@ def _db():
 
 def _first_row(response: Any) -> dict:
     rows = response.data or []
+
     if not rows:
-        raise RuntimeError("Database operation returned no record.")
+        raise RuntimeError(
+            "Database operation returned no record."
+        )
+
     return rows[0]
 
 
@@ -99,6 +161,7 @@ def _tokens_used(usage: dict) -> int:
         or usage.get("prompt_tokens")
         or 0
     )
+
     output_tokens = (
         usage.get("output_tokens")
         or usage.get("completion_tokens")
@@ -135,12 +198,54 @@ def _get_session(session_id: UUID) -> dict:
     return rows[0]
 
 
+def _get_ledger_entry(
+    db,
+    session_id: str,
+    ledger_id: str,
+) -> dict:
+
+    response = (
+        db.table("research_ledger")
+        .select("*")
+        .eq("id", ledger_id)
+        .eq("session_id", session_id)
+        .limit(1)
+        .execute()
+    )
+
+    rows = response.data or []
+
+    if not rows:
+        raise HTTPException(
+            status_code=404,
+            detail="Research proposal not found.",
+        )
+
+    return rows[0]
+
+
+def _get_campaign_for_ledger(
+    db,
+    ledger: dict,
+) -> dict | None:
+
+    campaign_id = ledger.get("campaign_id")
+
+    if not campaign_id:
+        return None
+
+    return get_campaign(db, campaign_id)
+
+
 # ============================================================
 # SESSION MANAGEMENT
 # ============================================================
 
 @router.post("/sessions", status_code=201)
-def create_session(request: CreateSessionRequest) -> dict:
+def create_session(
+    request: CreateSessionRequest,
+) -> dict:
+
     try:
         row = _first_row(
             _db()
@@ -159,7 +264,10 @@ def create_session(request: CreateSessionRequest) -> dict:
         }
 
     except Exception as exc:
-        logger.exception("Could not create research session")
+        logger.exception(
+            "Could not create research session."
+        )
+
         raise HTTPException(
             status_code=502,
             detail="Could not create research session.",
@@ -168,6 +276,7 @@ def create_session(request: CreateSessionRequest) -> dict:
 
 @router.get("/sessions")
 def list_sessions() -> dict:
+
     try:
         response = (
             _db()
@@ -183,6 +292,8 @@ def list_sessions() -> dict:
         }
 
     except Exception as exc:
+        logger.exception("Could not load research sessions.")
+
         raise HTTPException(
             status_code=502,
             detail="Could not load research sessions.",
@@ -190,7 +301,10 @@ def list_sessions() -> dict:
 
 
 @router.get("/sessions/{session_id}/messages")
-def get_session_messages(session_id: UUID) -> dict:
+def get_session_messages(
+    session_id: UUID,
+) -> dict:
+
     _get_session(session_id)
 
     try:
@@ -210,6 +324,8 @@ def get_session_messages(session_id: UUID) -> dict:
         }
 
     except Exception as exc:
+        logger.exception("Could not load chat messages.")
+
         raise HTTPException(
             status_code=502,
             detail="Could not load chat messages.",
@@ -217,7 +333,7 @@ def get_session_messages(session_id: UUID) -> dict:
 
 
 # ============================================================
-# PROPOSAL WORKFLOW — FIRST VERTICAL SLICE
+# ORIGINAL PROPOSAL WORKFLOW
 # ============================================================
 
 @router.post("/sessions/{session_id}/propose")
@@ -226,11 +342,13 @@ def propose_experiment(
     request: ProposalRequest,
 ) -> dict:
 
-    session = _get_session(session_id)
+    _get_session(session_id)
+
     db = _db()
 
     run_id = str(uuid4())
     thread_id = str(session_id)
+
     provider = get_agent_provider()
     started_at = _now()
 
@@ -243,7 +361,8 @@ def propose_experiment(
     )
 
     try:
-        # 1. Persist the user's question.
+
+        # 1. Persist user message.
         db.table("chat_messages").insert({
             "session_id": str(session_id),
             "role": "user",
@@ -253,7 +372,7 @@ def propose_experiment(
             },
         }).execute()
 
-        # 2. Create a durable agent-run record.
+        # 2. Create agent run.
         db.table("agent_runs").insert({
             "id": run_id,
             "session_id": str(session_id),
@@ -261,25 +380,30 @@ def propose_experiment(
             "status": "running",
             "current_step": "generating_proposal",
             "provider": provider,
-            "input_data": agent_request.model_dump(mode="json"),
+            "input_data": agent_request.model_dump(
+                mode="json"
+            ),
             "output_data": {},
             "started_at": started_at,
         }).execute()
 
-        # 3. Reuse existing Agent 2. Do not modify its logic.
+        # 3. Existing Agent 2.
         response = propose_next_experiment(agent_request)
 
-        # 4. Apply existing deterministic guardrails.
+        # 4. Existing deterministic guardrails.
         validated = validate_agent_2_proposal(
             agent_request,
             response.proposal,
         )
 
-        proposal_data = validated.model_dump(mode="json")
+        proposal_data = validated.model_dump(
+            mode="json"
+        )
+
         usage = response.usage or {}
         token_count = _tokens_used(usage)
 
-        # 5. Persist generated output before creating the ledger entry.
+        # 5. Persist agent output.
         db.table("agent_runs").update({
             "status": "running",
             "current_step": "saving_proposal",
@@ -291,7 +415,7 @@ def propose_experiment(
             },
         }).eq("id", run_id).execute()
 
-        # 6. Create the research ledger entry.
+        # 6. Create ledger entry.
         ledger = _first_row(
             db.table("research_ledger").insert({
                 "session_id": str(session_id),
@@ -306,15 +430,28 @@ def propose_experiment(
             }).execute()
         )
 
-        # 7. Persist the assistant's response.
+        # 6A. Create the persistent campaign.
+        # This does not approve or execute the initial experiment.
+        campaign = create_campaign_for_proposal(
+            db=db,
+            session_id=str(session_id),
+            ledger_id=str(ledger["id"]),
+            run_id=run_id,
+            mode=request.campaign_mode,
+            research_request_data=proposal_data["research_request"],
+        )
+        
+        # 7. Save assistant response.
         db.table("chat_messages").insert({
             "session_id": str(session_id),
             "role": "assistant",
             "content": (
-                f"Experiment proposal: {validated.research_question}\n\n"
+                f"Experiment proposal: "
+                f"{validated.research_question}\n\n"
                 f"Hypothesis: {validated.hypothesis}\n\n"
                 f"Rationale: {validated.rationale}\n\n"
-                f"Expected learning: {validated.expected_learning}\n\n"
+                f"Expected learning: "
+                f"{validated.expected_learning}\n\n"
                 "This proposal has not been executed. "
                 "Explicit approval is required."
             ),
@@ -322,10 +459,12 @@ def propose_experiment(
                 "agent_run_id": run_id,
                 "ledger_id": ledger["id"],
                 "proposal": proposal_data,
+                "campaign_id": campaign["id"],
+                "campaign_mode": campaign["mode"],
             },
         }).execute()
 
-        # 8. Mark the run as awaiting human approval.
+        # 8. Await approval.
         db.table("agent_runs").update({
             "status": "awaiting_approval",
             "current_step": "awaiting_human_approval",
@@ -333,7 +472,7 @@ def propose_experiment(
             "updated_at": _now(),
         }).eq("id", run_id).execute()
 
-        # 9. Update session activity.
+        # 9. Update session.
         db.table("chat_sessions").update({
             "updated_at": _now(),
         }).eq("id", str(session_id)).execute()
@@ -347,32 +486,50 @@ def propose_experiment(
             "proposal": proposal_data,
             "model": response.model,
             "usage": usage,
+            "campaign_id": campaign["id"],
+            "campaign_mode": campaign["mode"],
+            "campaign_status": campaign["status"],
         }
 
     except Agent2GuardrailError as exc:
+
         _mark_failed(db, run_id, str(exc))
+
         raise HTTPException(
             status_code=422,
-            detail=f"Proposal rejected by research guardrails: {exc}",
+            detail=(
+                "Proposal rejected by research guardrails: "
+                f"{exc}"
+            ),
         ) from exc
 
     except HTTPException:
         raise
 
     except Exception as exc:
+
         logger.exception(
             "Research proposal workflow failed. Run ID: %s",
             run_id,
         )
+
         _mark_failed(db, run_id, str(exc))
+
         raise HTTPException(
             status_code=502,
-            detail=f"Could not complete research proposal: {type(exc).__name__}: {exc}",
+            detail=(
+                "Could not complete research proposal: "
+                f"{type(exc).__name__}: {exc}"
+            ),
         ) from exc
 
 
-def _mark_failed(db, run_id: str, error: str) -> None:
-    """Best-effort failure persistence; never hides the original error."""
+def _mark_failed(
+    db,
+    run_id: str,
+    error: str,
+) -> None:
+
     try:
         db.table("agent_runs").update({
             "status": "failed",
@@ -381,36 +538,29 @@ def _mark_failed(db, run_id: str, error: str) -> None:
             "completed_at": _now(),
             "updated_at": _now(),
         }).eq("id", run_id).execute()
+
     except Exception:
-        pass
+        logger.exception(
+            "Could not persist failed agent run: %s",
+            run_id,
+        )
 
 
 # ============================================================
-# APPROVAL, EXECUTION AND RESULT INTERPRETATION
+# EVIDENCE COMPACTION AND INTERPRETATION
 # ============================================================
-
-def _get_ledger_entry(db, session_id: str, ledger_id: str) -> dict:
-    response = (
-        db.table("research_ledger")
-        .select("*")
-        .eq("id", ledger_id)
-        .eq("session_id", session_id)
-        .limit(1)
-        .execute()
-    )
-
-    rows = response.data or []
-    if not rows:
-        raise HTTPException(status_code=404, detail="Research proposal not found.")
-
-    return rows[0]
-
 
 def _compact_evidence(result: dict) -> dict:
-    """Only send aggregate metrics and diagnostics to the LLM."""
+    """Prepare aggregate results for LLM interpretation."""
+
     evidence = {}
 
-    for stage in ("development", "validation", "final_holdout"):
+    for stage in (
+        "development",
+        "validation",
+        "final_holdout",
+    ):
+
         stage_result = result.get(stage)
 
         if not isinstance(stage_result, dict):
@@ -421,7 +571,10 @@ def _compact_evidence(result: dict) -> dict:
             "summary": stage_result.get("summary", {}),
             "performance": stage_result.get("performance", {}),
             "diagnostics": stage_result.get("diagnostics", {}),
-            "random_baseline": stage_result.get("random_baseline", {}),
+            "random_baseline": stage_result.get(
+                "random_baseline",
+                {},
+            ),
             "warnings": stage_result.get("warnings", []),
         }
 
@@ -445,19 +598,22 @@ def _compact_evidence(result: dict) -> dict:
     }
 
 
-def _interpret_evidence(evidence: dict) -> tuple[str, dict]:
-    """
-    Gemini explains deterministic engine output.
-    It does not calculate or modify research metrics.
-    """
+def _interpret_evidence(
+    evidence: dict,
+) -> tuple[str, dict]:
+
     import json
     import os
+
     from google import genai
     from google.genai import types
 
     api_key = os.getenv("GEMINI_API_KEY")
+
     if not api_key:
-        raise RuntimeError("GEMINI_API_KEY is not configured.")
+        raise RuntimeError(
+            "GEMINI_API_KEY is not configured."
+        )
 
     model = os.getenv(
         "RESEARCH_INTERPRETATION_MODEL",
@@ -499,21 +655,495 @@ Evidence:
         ),
     )
 
-    usage_metadata = getattr(response, "usage_metadata", None)
+    usage_metadata = getattr(
+        response,
+        "usage_metadata",
+        None,
+    )
 
     usage = {
-        "input_tokens": getattr(usage_metadata, "prompt_token_count", 0) or 0,
-        "output_tokens": getattr(usage_metadata, "candidates_token_count", 0) or 0,
-        "total_tokens": getattr(usage_metadata, "total_token_count", 0) or 0,
+        "input_tokens": (
+            getattr(
+                usage_metadata,
+                "prompt_token_count",
+                0,
+            ) or 0
+        ),
+        "output_tokens": (
+            getattr(
+                usage_metadata,
+                "candidates_token_count",
+                0,
+            ) or 0
+        ),
+        "total_tokens": (
+            getattr(
+                usage_metadata,
+                "total_token_count",
+                0,
+            ) or 0
+        ),
         "provider": "gemini",
     }
 
-    interpretation = getattr(response, "text", None)
+    interpretation = getattr(
+        response,
+        "text",
+        None,
+    )
+
     if not interpretation:
-        raise RuntimeError("Gemini returned an empty interpretation.")
+        raise RuntimeError(
+            "Gemini returned an empty interpretation."
+        )
 
     return interpretation, usage
 
+
+# ============================================================
+# CAMPAIGN COMPLETION AND PROGRESSION
+# ============================================================
+
+def _set_campaign_failure(
+    db,
+    campaign_id: str,
+    reason: str,
+) -> None:
+    """Best-effort campaign failure persistence."""
+
+    try:
+
+        campaign = get_campaign(db, campaign_id)
+
+        if campaign.get("status") in {
+            "completed",
+            "stopped",
+            "failed",
+        }:
+            return
+
+        update_campaign(
+            db,
+            campaign_id,
+            values={
+                "status": "failed",
+                "next_action": "manual_review",
+                "stop_reason": reason[:1000],
+            },
+        )
+
+    except Exception:
+        logger.exception(
+            "Could not update campaign failure: %s",
+            campaign_id,
+        )
+
+
+def _complete_campaign(
+    db,
+    campaign: dict,
+    ledger_id: str,
+) -> dict:
+    """
+    Record one completed campaign experiment.
+
+    The status transition running -> analysing is the campaign
+    progression claim. A second worker cannot claim the same
+    running campaign concurrently.
+    """
+
+    campaign_id = str(campaign["id"])
+
+    metadata = dict(campaign.get("metadata") or {})
+
+    completed_ids = [
+        str(value)
+        for value in metadata.get(
+            "completed_ledger_ids",
+            [],
+        )
+    ]
+
+    if str(ledger_id) in completed_ids:
+        return get_campaign(db, campaign_id)
+
+    completed_count = int(
+        campaign.get("completed_experiments", 0)
+    )
+
+    maximum = int(
+        campaign.get("max_experiments", 3)
+    )
+
+    if completed_count >= maximum:
+        return update_campaign(
+            db,
+            campaign_id,
+            values={
+                "status": "completed",
+                "next_action": "none",
+                "stop_reason": (
+                    "Campaign experiment limit reached."
+                ),
+            },
+        )
+
+    completed_ids.append(str(ledger_id))
+    completed_count += 1
+
+    metadata["completed_ledger_ids"] = completed_ids
+
+    # Compare-and-set prevents duplicate completion increments.
+    return update_campaign(
+        db,
+        campaign_id,
+        expected_status="running",
+        values={
+            "completed_experiments": completed_count,
+            "metadata": metadata,
+            "status": "analysing",
+            "next_action": "designing_followup",
+            "stop_reason": None,
+        },
+    )
+
+
+def _queue_auto_followup(
+    db,
+    campaign: dict,
+    persisted: dict,
+) -> bool:
+    """
+    Automatically approve and queue a validated follow-up.
+
+    The original human approval authorizes bounded Auto-mode
+    follow-ups. This function is only used after deterministic
+    validation and campaign integrity checks have passed.
+    """
+
+    campaign_id = str(campaign["id"])
+    ledger_id = str(persisted["ledger_id"])
+    run_id = str(persisted["agent_run_id"])
+
+    current = get_campaign(db, campaign_id)
+
+    if current.get("status") != "proposing_next":
+        logger.warning(
+            "Auto follow-up not queued because campaign status is %s",
+            current.get("status"),
+        )
+        return False
+
+    ledger_claim = (
+        db.table("research_ledger")
+        .update({
+            "approval_status": "approved",
+            "updated_at": _now(),
+        })
+        .eq("id", ledger_id)
+        .eq("approval_status", "pending")
+        .select("id")
+        .execute()
+    )
+
+    if not ledger_claim.data:
+        logger.warning(
+            "Auto follow-up ledger was already processed: %s",
+            ledger_id,
+        )
+        return False
+
+    run_claim = (
+        db.table("agent_runs")
+        .update({
+            "status": "pending",
+            "current_step": "auto_approved_campaign_followup",
+            "updated_at": _now(),
+        })
+        .eq("id", run_id)
+        .eq("status", "awaiting_approval")
+        .select("id")
+        .execute()
+    )
+
+    if not run_claim.data:
+
+        db.table("research_ledger").update({
+            "approval_status": "pending",
+            "updated_at": _now(),
+        }).eq("id", ledger_id).eq(
+            "approval_status",
+            "approved",
+        ).execute()
+
+        raise RuntimeError(
+            "Could not queue the automatically approved campaign run."
+        )
+
+    update_campaign(
+        db,
+        campaign_id,
+        expected_status="proposing_next",
+        values={
+            "status": "running",
+            "next_action": "executing_followup",
+        },
+    )
+
+    threading.Thread(
+        target=_execute_approved_research,
+        args=(
+            str(campaign["session_id"]),
+            ledger_id,
+            run_id,
+        ),
+        daemon=True,
+        name=f"campaign-auto-{run_id}",
+    ).start()
+
+    return True
+
+
+def _process_campaign_after_completion(
+    session_id: str,
+    campaign_id: str,
+) -> None:
+    """
+    Design and schedule the next campaign experiment, if appropriate.
+
+    The final holdout is never supplied to the follow-up Designer.
+    """
+
+    db = _db()
+
+    try:
+
+        campaign = get_campaign(db, campaign_id)
+
+        if campaign.get("status") in {
+            "completed",
+            "stopped",
+            "failed",
+        }:
+            return
+
+        if campaign.get("status") != "analysing":
+            return
+
+        completed = int(
+            campaign.get("completed_experiments", 0)
+        )
+
+        maximum = int(
+            campaign.get("max_experiments", 3)
+        )
+
+        # Hard stop at three total experiments.
+        if completed >= maximum:
+
+            update_campaign(
+                db,
+                campaign_id,
+                expected_status="analysing",
+                values={
+                    "status": "completed",
+                    "next_action": "none",
+                    "stop_reason": (
+                        "Maximum campaign experiment count reached."
+                    ),
+                },
+            )
+
+            return
+
+        current_ledger_id = campaign.get(
+            "current_ledger_id"
+        )
+
+        if not current_ledger_id:
+            raise RuntimeError(
+                "Campaign has no current ledger entry."
+            )
+
+        previous_ledger = _get_ledger_entry(
+            db,
+            session_id,
+            str(current_ledger_id),
+        )
+
+        if previous_ledger.get("status") != "completed":
+            raise RuntimeError(
+                "Campaign's current experiment is not completed."
+            )
+
+        # Build the next proposal using only development and
+        # validation evidence.
+        designer_result = build_followup_design(
+            session_id=session_id,
+            campaign=campaign,
+            previous_ledger=previous_ledger,
+        )
+
+        decision = decide_campaign_next_step(
+            campaign,
+            proposed_status=designer_result["status"],
+            completed_experiments=completed,
+        )
+
+        action = decision["action"]
+
+        if action == "stop":
+            return
+
+        if action == "complete":
+
+            update_campaign(
+                db,
+                campaign_id,
+                expected_status="analysing",
+                values={
+                    "status": "completed",
+                    "next_action": "none",
+                    "stop_reason": decision["reason"],
+                },
+            )
+
+            return
+
+        if action == "pause":
+
+            update_campaign(
+                db,
+                campaign_id,
+                expected_status="analysing",
+                values={
+                    "status": "paused",
+                    "next_action": "awaiting_clarification",
+                    "stop_reason": decision["reason"],
+                },
+            )
+
+            return
+
+        if action not in {
+            "auto_queue",
+            "awaiting_human_approval",
+        }:
+            raise RuntimeError(
+                f"Unknown campaign action: {action}"
+            )
+
+        # Move to proposing_next so the persistence layer can
+        # safely append the new proposal.
+        update_campaign(
+            db,
+            campaign_id,
+            expected_status="analysing",
+            values={
+                "status": "proposing_next",
+                "next_action": "persisting_followup",
+            },
+        )
+
+        persisted = persist_campaign_followup_proposal(
+            db=db,
+            campaign_id=campaign_id,
+            designer_result=designer_result,
+        )
+
+        if action == "auto_queue":
+
+            updated_campaign = get_campaign(
+                db,
+                campaign_id,
+            )
+
+            queued = _queue_auto_followup(
+                db,
+                updated_campaign,
+                persisted,
+            )
+
+            if not queued:
+                logger.warning(
+                    "Auto campaign follow-up was not queued: %s",
+                    campaign_id,
+                )
+
+            return
+
+        # Semi-auto: persist proposal and wait for user approval.
+        update_campaign(
+            db,
+            campaign_id,
+            expected_status="proposing_next",
+            values={
+                "status": "proposing_next",
+                "next_action": "awaiting_human_approval",
+            },
+        )
+
+        db.table("chat_messages").insert({
+            "session_id": session_id,
+            "role": "assistant",
+            "content": (
+                "The previous campaign experiment has completed. "
+                "A follow-up proposal is ready for your review.\n\n"
+                f"Research question: "
+                f"{persisted['proposal']['research_question']}\n\n"
+                f"Hypothesis: "
+                f"{persisted['proposal']['hypothesis']}\n\n"
+                "This experiment has not been executed. "
+                "Your approval is required."
+            ),
+            "metadata": {
+                "campaign_id": campaign_id,
+                "ledger_id": persisted["ledger_id"],
+                "agent_run_id": persisted["agent_run_id"],
+                "trial_number": persisted["trial_number"],
+                "campaign_mode": "semi_auto",
+            },
+        }).execute()
+
+    except Exception as exc:
+
+        logger.exception(
+            "Campaign progression failed: %s",
+            campaign_id,
+        )
+
+        try:
+
+            current = get_campaign(
+                db,
+                campaign_id,
+            )
+
+            if current.get("status") not in {
+                "completed",
+                "stopped",
+                "failed",
+            }:
+
+                update_campaign(
+                    db,
+                    campaign_id,
+                    values={
+                        "status": "paused",
+                        "next_action": "manual_review",
+                        "stop_reason": str(exc)[:1000],
+                    },
+                )
+
+        except Exception:
+            logger.exception(
+                "Could not persist campaign progression failure."
+            )
+
+
+# ============================================================
+# APPROVED RESEARCH EXECUTION
+# ============================================================
 
 def _execute_approved_research(
     session_id: str,
@@ -523,12 +1153,14 @@ def _execute_approved_research(
     """
     Execute an approved proposal.
 
-    The Python research engine is the source of truth.
-    GitHub stores the canonical experiment.
-    Supabase stores workflow state and compact evidence.
+    Python research executor = source of truth.
+    GitHub = canonical experiment storage.
+    Supabase = workflow and campaign state.
     """
+
     db = _db()
 
+    # Atomic execution claim.
     claim = (
         db.table("agent_runs")
         .update({
@@ -542,37 +1174,47 @@ def _execute_approved_research(
         .execute()
     )
 
-    # Another worker already claimed this run, or it is not queued.
     if not claim.data:
         return
 
+    campaign_id = None
+
     try:
-        ledger = _get_ledger_entry(db, session_id, ledger_id)
+
+        ledger = _get_ledger_entry(
+            db,
+            session_id,
+            ledger_id,
+        )
 
         if ledger.get("approval_status") != "approved":
-            raise RuntimeError("Research proposal is not approved.")
+            raise RuntimeError(
+                "Research proposal is not approved."
+            )
 
+        campaign_id = ledger.get("campaign_id")
+
+        # Validate the original request.
         proposal = ledger["proposal"]
+
         research_request = ResearchRequest.model_validate(
             proposal["research_request"]
         )
 
-        # The conditional pending -> running update above is the sole
-        # execution claim; do not overwrite it with an unconditional update.
-
-        # Run the existing deterministic research engine.
+        # Existing deterministic executor.
         result = execute_research(
             research_request,
             repository=ResearchDataRepository(),
         )
 
-        # Attach proposal context to the canonical result.
         result["research_config"]["research_question"] = (
             proposal["research_question"]
         )
+
         result["research_config"]["hypothesis"] = (
             proposal["hypothesis"]
         )
+
         result["research_config"]["experiment_type"] = (
             proposal["experiment_type"]
         )
@@ -582,13 +1224,18 @@ def _execute_approved_research(
             "updated_at": _now(),
         }).eq("id", run_id).execute()
 
-        # Save through the existing canonical experiment storage.
+        # Existing canonical experiment persistence.
         saved = save_experiment(
             SaveExperimentRequest(
                 research_result=result,
                 name=proposal["research_question"][:120],
-                notes="Created by AI Research Assistant after explicit approval.",
-                parent_experiment_id=proposal.get("parent_experiment_id"),
+                notes=(
+                    "Created by AI Research Assistant "
+                    "after explicit approval."
+                ),
+                parent_experiment_id=proposal.get(
+                    "parent_experiment_id"
+                ),
                 source_agent_run_id=run_id,
             )
         )
@@ -604,11 +1251,18 @@ def _execute_approved_research(
         interpretation_usage = {}
 
         try:
-            interpretation, interpretation_usage = _interpret_evidence(
-                evidence
+
+            interpretation, interpretation_usage = (
+                _interpret_evidence(evidence)
             )
+
         except Exception:
-            logger.exception("AI interpretation failed for run %s", run_id)
+
+            logger.exception(
+                "AI interpretation failed for run %s",
+                run_id,
+            )
+
             interpretation = (
                 "The experiment completed and its results were saved. "
                 "AI interpretation was unavailable; inspect the recorded "
@@ -619,6 +1273,7 @@ def _execute_approved_research(
         evidence["commit_sha"] = saved["commit_sha"]
         evidence["interpretation"] = interpretation
 
+        # Persist completed ledger entry.
         db.table("research_ledger").update({
             "status": "completed",
             "evidence_summary": evidence,
@@ -632,6 +1287,7 @@ def _execute_approved_research(
             "updated_at": _now(),
         }).eq("id", ledger_id).execute()
 
+        # Mark run completed.
         db.table("agent_runs").update({
             "status": "completed",
             "current_step": "completed",
@@ -645,11 +1301,13 @@ def _execute_approved_research(
             "updated_at": _now(),
         }).eq("id", run_id).execute()
 
+        # Persist chat response.
         db.table("chat_messages").insert({
             "session_id": session_id,
             "role": "assistant",
             "content": (
-                f"Research experiment completed: {saved['experiment_id']}\n\n"
+                f"Research experiment completed: "
+                f"{saved['experiment_id']}\n\n"
                 f"{interpretation}"
             ),
             "metadata": {
@@ -657,6 +1315,7 @@ def _execute_approved_research(
                 "ledger_id": ledger_id,
                 "experiment_id": saved["experiment_id"],
                 "commit_sha": saved["commit_sha"],
+                "campaign_id": campaign_id,
             },
         }).execute()
 
@@ -664,10 +1323,50 @@ def _execute_approved_research(
             "updated_at": _now(),
         }).eq("id", session_id).execute()
 
+        # Campaign progression is deliberately isolated from the
+        # successful experiment persistence. If campaign progression
+        # fails, the experiment remains completed and canonical.
+        if campaign_id:
+
+            try:
+
+                campaign = get_campaign(
+                    db,
+                    campaign_id,
+                )
+
+                if campaign.get("status") == "running":
+
+                    campaign = _complete_campaign(
+                        db,
+                        campaign,
+                        ledger_id,
+                    )
+
+                if campaign.get("status") == "analysing":
+
+                    _process_campaign_after_completion(
+                        session_id,
+                        campaign_id,
+                    )
+
+            except Exception:
+
+                logger.exception(
+                    "Experiment completed, but campaign progression "
+                    "could not be completed. Campaign: %s",
+                    campaign_id,
+                )
+
     except Exception as exc:
-        logger.exception("Approved research execution failed: %s", run_id)
+
+        logger.exception(
+            "Approved research execution failed: %s",
+            run_id,
+        )
 
         try:
+
             db.table("agent_runs").update({
                 "status": "failed",
                 "current_step": "failed",
@@ -685,11 +1384,27 @@ def _execute_approved_research(
                 "updated_at": _now(),
             }).eq("id", ledger_id).execute()
 
+            if campaign_id:
+                _set_campaign_failure(
+                    db,
+                    campaign_id,
+                    str(exc),
+                )
+
         except Exception:
-            logger.exception("Could not persist execution failure.")
+
+            logger.exception(
+                "Could not persist execution failure."
+            )
 
 
-@router.post("/sessions/{session_id}/ledger/{ledger_id}/approve")
+# ============================================================
+# APPROVAL
+# ============================================================
+
+@router.post(
+    "/sessions/{session_id}/ledger/{ledger_id}/approve"
+)
 def approve_proposal(
     session_id: UUID,
     ledger_id: UUID,
@@ -698,6 +1413,7 @@ def approve_proposal(
 ) -> dict:
 
     _get_session(session_id)
+
     db = _db()
 
     ledger = _get_ledger_entry(
@@ -709,7 +1425,9 @@ def approve_proposal(
     if ledger.get("approval_status") != "pending":
         raise HTTPException(
             status_code=409,
-            detail="This proposal has already been approved or rejected.",
+            detail=(
+                "This proposal has already been approved or rejected."
+            ),
         )
 
     proposal_request = ResearchRequest.model_validate(
@@ -721,16 +1439,49 @@ def approve_proposal(
         or proposal_request.holdout_start is None
     )
 
-    if development_only and not request.acknowledge_development_only:
+    if (
+        development_only
+        and not request.acknowledge_development_only
+    ):
         raise HTTPException(
             status_code=400,
             detail=(
-                "This proposal has no complete validation and holdout stages. "
-                "Explicitly acknowledge development-only execution to proceed."
+                "This proposal has no complete validation and holdout "
+                "stages. Explicitly acknowledge development-only "
+                "execution to proceed."
             ),
         )
 
-    # Conditional update: only one approval request can claim this proposal.
+    campaign = _get_campaign_for_ledger(
+        db,
+        ledger,
+    )
+
+    # Only an active campaign may approve a campaign proposal.
+    if campaign:
+
+        if campaign.get("status") in {
+            "completed",
+            "stopped",
+            "failed",
+        }:
+            raise HTTPException(
+                status_code=409,
+                detail="This research campaign is no longer active.",
+            )
+
+        if campaign.get("status") not in {
+            "awaiting_approval",
+            "proposing_next",
+        }:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Campaign is not currently awaiting approval."
+                ),
+            )
+
+    # Claim approval.
     claimed = (
         db.table("research_ledger")
         .update({
@@ -753,18 +1504,82 @@ def approve_proposal(
     run_id = ledger["agent_run_id"]
 
     queued = (
-        db.table("agent_runs").update({
+        db.table("agent_runs")
+        .update({
             "status": "pending",
             "current_step": "queued_for_execution",
             "updated_at": _now(),
-        }).eq("id", run_id).eq("status", "awaiting_approval")
-        .select("id").execute()
+        })
+        .eq("id", run_id)
+        .eq("status", "awaiting_approval")
+        .select("id")
+        .execute()
     )
+
     if not queued.data:
+
         db.table("research_ledger").update({
-            "approval_status": "pending", "updated_at": _now(),
-        }).eq("id", str(ledger_id)).eq("approval_status", "approved").execute()
-        raise HTTPException(status_code=409, detail="Could not queue this approved research run.")
+            "approval_status": "pending",
+            "updated_at": _now(),
+        }).eq(
+            "id",
+            str(ledger_id),
+        ).eq(
+            "approval_status",
+            "approved",
+        ).execute()
+
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Could not queue this approved research run."
+            ),
+        )
+
+    # Initial approval starts the campaign.
+    # Semi-auto follow-ups also start the next run here.
+    if campaign:
+
+        try:
+
+            update_campaign(
+                db,
+                campaign["id"],
+                expected_status=campaign["status"],
+                values={
+                    "status": "running",
+                    "next_action": "executing_experiment",
+                },
+            )
+
+        except Exception as exc:
+
+            # Roll back approval and queue state if campaign transition
+            # fails. This prevents an approved run from being stranded.
+            db.table("agent_runs").update({
+                "status": "awaiting_approval",
+                "current_step": "awaiting_human_approval",
+                "updated_at": _now(),
+            }).eq("id", run_id).eq(
+                "status",
+                "pending",
+            ).execute()
+
+            db.table("research_ledger").update({
+                "approval_status": "pending",
+                "updated_at": _now(),
+            }).eq("id", str(ledger_id)).eq(
+                "approval_status",
+                "approved",
+            ).execute()
+
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Approval could not transition the campaign. "
+                    "Please retry."
+                ),
+            ) from exc
 
     background_tasks.add_task(
         _execute_approved_research,
@@ -779,11 +1594,22 @@ def approve_proposal(
         "execution_status": "queued",
         "agent_run_id": run_id,
         "ledger_id": str(ledger_id),
+        "campaign_id": (
+            str(campaign["id"])
+            if campaign
+            else None
+        ),
         "development_only": development_only,
     }
 
 
-@router.post("/sessions/{session_id}/ledger/{ledger_id}/reject")
+# ============================================================
+# REJECTION
+# ============================================================
+
+@router.post(
+    "/sessions/{session_id}/ledger/{ledger_id}/reject"
+)
 def reject_proposal(
     session_id: UUID,
     ledger_id: UUID,
@@ -791,9 +1617,14 @@ def reject_proposal(
 ) -> dict:
 
     _get_session(session_id)
+
     db = _db()
 
-    _get_ledger_entry(db, str(session_id), str(ledger_id))
+    ledger = _get_ledger_entry(
+        db,
+        str(session_id),
+        str(ledger_id),
+    )
 
     result = (
         db.table("research_ledger")
@@ -824,23 +1655,83 @@ def reject_proposal(
         "current_step": "rejected_by_user",
         "completed_at": _now(),
         "updated_at": _now(),
-    }).eq("id", result.data[0]["agent_run_id"]).execute()
+    }).eq(
+        "id",
+        result.data[0]["agent_run_id"],
+    ).execute()
+
+    campaign = _get_campaign_for_ledger(
+        db,
+        ledger,
+    )
+
+    if campaign:
+
+        trial_number = int(
+            ledger.get("trial_number") or 1
+        )
+
+        # Rejecting the first proposal stops the campaign.
+        # Rejecting a later proposal pauses it so the user can
+        # decide whether to clarify or stop.
+        if trial_number == 1:
+
+            update_campaign(
+                db,
+                campaign["id"],
+                values={
+                    "status": "stopped",
+                    "next_action": "none",
+                    "stop_reason": (
+                        "Initial campaign proposal rejected by user."
+                    ),
+                },
+            )
+
+        else:
+
+            update_campaign(
+                db,
+                campaign["id"],
+                values={
+                    "status": "paused",
+                    "next_action": "awaiting_user_decision",
+                    "stop_reason": (
+                        "Campaign follow-up proposal rejected by user."
+                    ),
+                },
+            )
 
     return {
         "success": True,
         "status": "rejected",
         "ledger_id": str(ledger_id),
+        "campaign_id": (
+            str(campaign["id"])
+            if campaign
+            else None
+        ),
     }
 
 
-@router.get("/sessions/{session_id}/runs/{run_id}")
-def get_agent_run(session_id: UUID, run_id: UUID) -> dict:
+# ============================================================
+# AGENT RUN STATUS
+# ============================================================
+
+@router.get(
+    "/sessions/{session_id}/runs/{run_id}"
+)
+def get_agent_run(
+    session_id: UUID,
+    run_id: UUID,
+) -> dict:
 
     _get_session(session_id)
 
+    db = _db()
+
     response = (
-        _db()
-        .table("agent_runs")
+        db.table("agent_runs")
         .select("*")
         .eq("id", str(run_id))
         .eq("session_id", str(session_id))
@@ -851,51 +1742,426 @@ def get_agent_run(session_id: UUID, run_id: UUID) -> dict:
     rows = response.data or []
 
     if not rows:
-        raise HTTPException(status_code=404, detail="Agent run not found.")
+        raise HTTPException(
+            status_code=404,
+            detail="Agent run not found.",
+        )
+
+    ledger_response = (
+        db.table("research_ledger")
+        .select(
+            "id,status,approval_status,decision,campaign_id,trial_number"
+        )
+        .eq("agent_run_id", str(run_id))
+        .eq("session_id", str(session_id))
+        .limit(1)
+        .execute()
+    )
+
+    ledger_rows = ledger_response.data or []
+    ledger = ledger_rows[0] if ledger_rows else None
+
+    campaign = None
+
+    if ledger and ledger.get("campaign_id"):
+        try:
+            campaign = get_campaign(
+                db,
+                ledger["campaign_id"],
+            )
+        except Exception:
+            logger.exception(
+                "Could not load campaign for run %s",
+                run_id,
+            )
 
     return {
         "success": True,
         "run": rows[0],
+        "proposal": (
+            {
+                "ledger_id": ledger.get("id"),
+                "status": ledger.get("status"),
+                "approval_status": ledger.get("approval_status"),
+                "decision": ledger.get("decision") or {},
+                "campaign_id": ledger.get("campaign_id"),
+                "trial_number": ledger.get("trial_number"),
+            }
+            if ledger
+            else None
+        ),
+        "campaign": campaign,
     }
 
 
-def resume_interrupted_runs() -> int:
-    """Recover approved runs after restart; currently single-worker only."""
+# ============================================================
+# RECOVERY AFTER RESTART
+# ============================================================
+
+
+# Author: Mohak
+# Date: 30 November 2026
+
+def _resume_campaign_progression() -> int:
+    """
+    Recover campaign progression after an application restart.
+
+    Reconciles completed experiments whose campaign counter was not
+    updated, resumes analysis, and safely handles interrupted
+    automatic follow-up queueing.
+    """
+
     db = _db()
+    recovered = 0
+
+    try:
+        response = (
+            db.table("research_campaigns")
+            .select("*")
+            .in_(
+                "status",
+                ["running", "analysing", "proposing_next"],
+            )
+            .execute()
+        )
+        campaigns = response.data or []
+
+    except Exception:
+        logger.exception(
+            "Could not load campaigns for recovery."
+        )
+        return 0
+
+    for campaign in campaigns:
+        campaign_id = str(campaign["id"])
+        session_id = str(campaign["session_id"])
+        status = campaign.get("status")
+
+        try:
+            current_ledger_id = campaign.get("current_ledger_id")
+
+            if not current_ledger_id:
+                logger.error(
+                    "Campaign %s has no current ledger.",
+                    campaign_id,
+                )
+                continue
+
+            ledger = _get_ledger_entry(
+                db,
+                session_id,
+                str(current_ledger_id),
+            )
+
+            run_id = ledger.get("agent_run_id")
+
+            if not run_id:
+                logger.error(
+                    "Campaign %s current ledger has no agent run.",
+                    campaign_id,
+                )
+                continue
+
+            run_response = (
+                db.table("agent_runs")
+                .select("id,status")
+                .eq("id", str(run_id))
+                .eq("session_id", session_id)
+                .limit(1)
+                .execute()
+            )
+
+            runs = run_response.data or []
+
+            if not runs:
+                logger.error(
+                    "Campaign %s has no matching agent run.",
+                    campaign_id,
+                )
+                continue
+
+            run_status = runs[0].get("status")
+            ledger_status = ledger.get("status")
+
+            # Reconcile a completed experiment whose campaign
+            # transition was interrupted by an application restart.
+            if (
+                status == "running"
+                and ledger_status == "completed"
+                and run_status == "completed"
+            ):
+                campaign = _complete_campaign(
+                    db,
+                    campaign,
+                    str(current_ledger_id),
+                )
+
+                if campaign.get("status") == "analysing":
+                    threading.Thread(
+                        target=_process_campaign_after_completion,
+                        args=(session_id, campaign_id),
+                        daemon=True,
+                        name=f"campaign-resume-{campaign_id}",
+                    ).start()
+
+                    recovered += 1
+
+                continue
+
+            # An analysing campaign is ready for follow-up design.
+            if status == "analysing":
+                threading.Thread(
+                    target=_process_campaign_after_completion,
+                    args=(session_id, campaign_id),
+                    daemon=True,
+                    name=f"campaign-resume-{campaign_id}",
+                ).start()
+
+                recovered += 1
+                continue
+
+            # A follow-up may have been persisted before the
+            # automatic approval/queue operation was interrupted.
+            if (
+                status == "proposing_next"
+                and campaign.get("mode") == "auto"
+                and campaign.get("next_action")
+                in {
+                    "persisting_followup",
+                    "executing_followup",
+                }
+            ):
+                expected_trial = (
+                    int(campaign.get("completed_experiments") or 0)
+                    + 1
+                )
+
+                current_trial = int(
+                    ledger.get("trial_number") or 0
+                )
+
+                # If the current ledger is still the completed
+                # parent, the next proposal was not safely persisted.
+                # Do not queue the old experiment again.
+                if current_trial < expected_trial:
+                    update_campaign(
+                        db,
+                        campaign_id,
+                        expected_status="proposing_next",
+                        values={
+                            "status": "paused",
+                            "next_action": "manual_review",
+                            "stop_reason": (
+                                "Application restarted while the next "
+                                "follow-up proposal was being persisted. "
+                                "Manual review is required."
+                            ),
+                        },
+                    )
+                    recovered += 1
+                    continue
+
+                if (
+                    ledger.get("approval_status") == "pending"
+                    and run_status == "awaiting_approval"
+                ):
+                    persisted = {
+                        "ledger_id": str(current_ledger_id),
+                        "agent_run_id": str(run_id),
+                    }
+
+                    threading.Thread(
+                        target=_recover_auto_followup,
+                        args=(campaign_id, persisted),
+                        daemon=True,
+                        name=f"campaign-auto-recovery-{campaign_id}",
+                    ).start()
+
+                    recovered += 1
+                    continue
+
+                # Already approved or partially queued: do not
+                # reverse state blindly. Require explicit review.
+                if (
+                    ledger.get("approval_status") == "approved"
+                    or run_status in {"pending", "running"}
+                ):
+                    logger.warning(
+                        "Campaign %s has an interrupted auto-queue "
+                        "transition. Run status=%s, approval=%s.",
+                        campaign_id,
+                        run_status,
+                        ledger.get("approval_status"),
+                    )
+
+        except Exception:
+            logger.exception(
+                "Campaign recovery failed: %s",
+                campaign_id,
+            )
+
+    return recovered
+
+
+def _recover_auto_followup(
+    campaign_id: str,
+    persisted: dict,
+) -> None:
+    """Resume automatic approval of an already persisted follow-up."""
+
+    db = _db()
+
+    try:
+
+        campaign = get_campaign(
+            db,
+            campaign_id,
+        )
+
+        if campaign.get("status") != "proposing_next":
+            return
+
+        _queue_auto_followup(
+            db,
+            campaign,
+            persisted,
+        )
+
+    except Exception:
+
+        logger.exception(
+            "Could not recover automatic campaign follow-up: %s",
+            campaign_id,
+        )
+
+
+def resume_interrupted_runs() -> int:
+    """
+    Recover approved research runs after application restart.
+
+    Handles:
+    - Approved ledger but run not yet queued.
+    - Queued run whose worker never started.
+    - Interrupted running worker.
+    - Campaign progression interrupted after experiment completion.
+
+    The worker's conditional pending -> running transition remains
+    the final execution claim.
+    """
+
+    db = _db()
+
     response = (
         db.table("research_ledger")
-        .select("id,session_id,agent_run_id,approval_status")
-        .eq("approval_status", "approved").execute()
+        .select(
+            "id,session_id,agent_run_id,approval_status,status"
+        )
+        .eq("approval_status", "approved")
+        .execute()
     )
+
     recovered = 0
+
     for ledger in response.data or []:
+
         run_id = ledger.get("agent_run_id")
-        if not run_id:
+        session_id = ledger.get("session_id")
+        ledger_id = ledger.get("id")
+
+        if not run_id or not session_id or not ledger_id:
+
+            logger.error(
+                "Approved ledger has incomplete identifiers: %s",
+                ledger_id,
+            )
+
             continue
-        run_response = db.table("agent_runs").select("id,status").eq("id", run_id).limit(1).execute()
+
+        run_response = (
+            db.table("agent_runs")
+            .select("id,status")
+            .eq("id", run_id)
+            .eq("session_id", session_id)
+            .limit(1)
+            .execute()
+        )
+
         runs = run_response.data or []
+
         if not runs:
-            logger.error("Approved ledger %s has no run %s.", ledger.get("id"), run_id)
+
+            logger.error(
+                "Approved ledger %s has no matching run %s.",
+                ledger_id,
+                run_id,
+            )
+
             continue
-        status = runs[0].get("status")
-        if status == "running":
-            reset = (
-                db.table("agent_runs").update({
+
+        run_status = runs[0].get("status")
+
+        if run_status == "awaiting_approval":
+
+            transition = (
+                db.table("agent_runs")
+                .update({
+                    "status": "pending",
+                    "current_step": "recovered_approved_proposal",
+                    "updated_at": _now(),
+                })
+                .eq("id", run_id)
+                .eq("session_id", session_id)
+                .eq("status", "awaiting_approval")
+                .select("id")
+                .execute()
+            )
+
+            if not transition.data:
+                continue
+
+        elif run_status == "running":
+
+            transition = (
+                db.table("agent_runs")
+                .update({
                     "status": "pending",
                     "current_step": "recovered_after_restart",
                     "updated_at": _now(),
-                }).eq("id", run_id).eq("status", "running")
-                .select("id").execute()
+                })
+                .eq("id", run_id)
+                .eq("session_id", session_id)
+                .eq("status", "running")
+                .select("id")
+                .execute()
             )
-            if not reset.data:
+
+            if not transition.data:
                 continue
-        elif status != "pending":
+
+        elif run_status != "pending":
+
             continue
+
         threading.Thread(
             target=_execute_approved_research,
-            args=(ledger["session_id"], ledger["id"], run_id),
-            daemon=True, name=f"research-recovery-{run_id}",
+            args=(
+                session_id,
+                ledger_id,
+                run_id,
+            ),
+            daemon=True,
+            name=f"research-recovery-{run_id}",
         ).start()
+
         recovered += 1
-    logger.info("Recovered %s approved research runs.", recovered)
-    return recovered
+
+    # Also recover campaigns whose progression was interrupted.
+    recovered_campaigns = _resume_campaign_progression()
+
+    logger.info(
+        "Recovered %s approved runs and %s campaign workflows.",
+        recovered,
+        recovered_campaigns,
+    )
+
+    return recovered + recovered_campaigns

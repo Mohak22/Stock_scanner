@@ -27,15 +27,8 @@ DesignerFunction = Callable[..., tuple[
 ]]
 
 
-def create_research_designer_node(
-    designer_function: DesignerFunction,
-):
-    """LLM node for initial and follow-up experiment design."""
-
-    def research_designer_node(
-        state: ResearchWorkflowState,
-    ) -> dict[str, Any]:
-
+def create_research_designer_node(designer_function: DesignerFunction):
+    def research_designer_node(state: ResearchWorkflowState) -> dict[str, Any]:
         result, usage = designer_function(
             user_message=state["user_message"],
             conversation_history=state.get("conversation_history", []),
@@ -43,9 +36,10 @@ def create_research_designer_node(
             prior_research_request=state.get("prior_research_request"),
             evidence_summary=state.get("evidence_summary"),
             previous_experiment_id=state.get("previous_experiment_id"),
+            previous_ledger_id=state.get("previous_ledger_id"),
         )
 
-        common_output = {
+        common = {
             "assistant_message": result.assistant_message,
             "research_question": result.research_question,
             "hypothesis": result.hypothesis,
@@ -58,7 +52,7 @@ def create_research_designer_node(
 
         if result.status == "needs_clarification":
             return {
-                **common_output,
+                **common,
                 "status": "needs_clarification",
                 "proposed_request": None,
                 "validated_request": None,
@@ -66,7 +60,7 @@ def create_research_designer_node(
             }
 
         return {
-            **common_output,
+            **common,
             "status": "proposal_generated",
             "proposed_request": result.research_request,
             "validated_request": None,
@@ -76,11 +70,7 @@ def create_research_designer_node(
     return research_designer_node
 
 
-def validate_research_request_node(
-    state: ResearchWorkflowState,
-) -> dict[str, Any]:
-    """Validate the candidate against the real ResearchRequest model."""
-
+def validate_research_request_node(state: ResearchWorkflowState) -> dict[str, Any]:
     proposed_request = state.get("proposed_request")
 
     if not proposed_request:
@@ -94,26 +84,22 @@ def validate_research_request_node(
 
     try:
         validated = ResearchRequest.model_validate(proposed_request)
-        normalized_request = validated.model_dump(mode="json")
+        normalized = validated.model_dump(mode="json")
 
         return {
             "status": "proposal_validated",
-            "validated_request": normalized_request,
+            "validated_request": normalized,
             "validation_errors": [],
             "assistant_message": (
                 state.get("assistant_message", "")
-                + "\n\nThe proposed configuration passed "
-                "deterministic validation. It has NOT been "
-                "approved or executed."
+                + "\n\nThe proposed configuration passed deterministic "
+                "validation. It has NOT been approved or executed."
             ),
         }
 
     except ValidationError as exc:
         errors = [
-            (
-                f"{'.'.join(str(part) for part in error['loc'])}: "
-                f"{error['msg']}"
-            )
+            f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
             for error in exc.errors()
         ]
 
@@ -122,8 +108,8 @@ def validate_research_request_node(
             "validated_request": None,
             "validation_errors": errors,
             "assistant_message": (
-                "I drafted an experiment, but its configuration "
-                "did not pass validation. No experiment was run."
+                "The proposed configuration did not pass validation. "
+                "No experiment was run."
             ),
         }
 
@@ -140,39 +126,30 @@ def validate_research_request_node(
 
 
 def route_after_design(state: ResearchWorkflowState) -> str:
-    if state.get("status") == "proposal_generated":
-        return "validate_request"
-
-    return END
+    return (
+        "validate_request"
+        if state.get("status") == "proposal_generated"
+        else END
+    )
 
 
 def build_research_graph(
     designer_function: DesignerFunction = design_experiment,
 ):
-    """Build the reusable Research Designer graph."""
-
     builder = StateGraph(ResearchWorkflowState)
 
     builder.add_node(
         "research_designer",
         create_research_designer_node(designer_function),
     )
-    builder.add_node(
-        "validate_request",
-        validate_research_request_node,
-    )
+    builder.add_node("validate_request", validate_research_request_node)
 
     builder.add_edge(START, "research_designer")
-
     builder.add_conditional_edges(
         "research_designer",
         route_after_design,
-        {
-            "validate_request": "validate_request",
-            END: END,
-        },
+        {"validate_request": "validate_request", END: END},
     )
-
     builder.add_edge("validate_request", END)
 
     return builder.compile()
@@ -182,23 +159,41 @@ def _run_design(
     *,
     session_id: str,
     user_message: str,
-    design_mode: Literal["initial", "follow_up"],
+    design_mode: Literal["initial", "revision", "follow_up"],
     conversation_history: list[dict[str, str]] | None = None,
     prior_research_request: dict[str, Any] | None = None,
     evidence_summary: dict[str, Any] | None = None,
     previous_experiment_id: str | None = None,
+    previous_ledger_id: str | None = None,
     designer_function: DesignerFunction = design_experiment,
 ) -> dict[str, Any]:
 
-    if design_mode == "follow_up":
-        if not prior_research_request:
-            raise ValueError(
-                "A follow-up design requires the previous ResearchRequest."
-            )
-        if not evidence_summary:
-            raise ValueError(
-                "A follow-up design requires an evidence summary."
-            )
+    if design_mode in {"revision", "follow_up"} and not prior_research_request:
+        raise ValueError(
+            "A revision or follow-up requires the previous ResearchRequest."
+        )
+
+    if design_mode == "follow_up" and not evidence_summary:
+        raise ValueError(
+            "A follow-up requires a non-empty evidence summary "
+            "from completed research."
+        )
+
+    if design_mode == "revision" and evidence_summary:
+        raise ValueError(
+            "A revision changes a proposal and must not receive "
+            "completed experiment evidence."
+        )
+
+    if design_mode == "initial" and (
+        prior_research_request
+        or evidence_summary
+        or previous_experiment_id
+        or previous_ledger_id
+    ):
+        raise ValueError(
+            "An initial experiment must not receive previous experiment context."
+        )
 
     graph = build_research_graph(designer_function)
 
@@ -210,53 +205,37 @@ def _run_design(
         "prior_research_request": prior_research_request,
         "evidence_summary": evidence_summary,
         "previous_experiment_id": previous_experiment_id,
+        "previous_ledger_id": previous_ledger_id,
         "status": "started",
         "validation_errors": [],
     }
 
-    return graph.invoke(initial_state)
-
-
-def run_initial_research_design(
-    *,
-    session_id: str,
-    user_message: str,
-    conversation_history: list[dict[str, str]] | None = None,
-    designer_function: DesignerFunction = design_experiment,
-) -> dict[str, Any]:
-    """Design a new experiment from an initial research idea."""
-
-    return _run_design(
-        session_id=session_id,
-        user_message=user_message,
-        design_mode="initial",
-        conversation_history=conversation_history,
-        designer_function=designer_function,
+    run_config = {
+        "run_name": f"stock_scanner_research_{design_mode}",
+        "tags": [
+            "stock-scanner",
+            "research-workflow",
+            design_mode,
+        ],
+        "metadata": {
+            "workflow": "research_design",
+            "design_mode": design_mode,
+        },
+    }
+        
+    return graph.invoke(
+        initial_state,
+        config=run_config,
     )
 
 
-def run_follow_up_research_design(
-    *,
-    session_id: str,
-    user_message: str,
-    prior_research_request: dict[str, Any],
-    evidence_summary: dict[str, Any],
-    previous_experiment_id: str | None = None,
-    conversation_history: list[dict[str, str]] | None = None,
-    designer_function: DesignerFunction = design_experiment,
-) -> dict[str, Any]:
-    """
-    Design an improvement experiment from a previous experiment's
-    validated request and compact result evidence.
-    """
+def run_initial_research_design(**kwargs):
+    return _run_design(design_mode="initial", **kwargs)
 
-    return _run_design(
-        session_id=session_id,
-        user_message=user_message,
-        design_mode="follow_up",
-        conversation_history=conversation_history,
-        prior_research_request=prior_research_request,
-        evidence_summary=evidence_summary,
-        previous_experiment_id=previous_experiment_id,
-        designer_function=designer_function,
-    )
+
+def run_revision_research_design(**kwargs):
+    return _run_design(design_mode="revision", **kwargs)
+
+
+def run_follow_up_research_design(**kwargs):
+    return _run_design(design_mode="follow_up", **kwargs)
