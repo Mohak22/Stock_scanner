@@ -109,6 +109,13 @@ class CreateSessionRequest(BaseModel):
     )
 
 
+class RenameSessionRequest(BaseModel):
+    title: str = Field(
+        min_length=1,
+        max_length=120,
+    )
+    
+    
 class ProposalRequest(BaseModel):
     research_question: str = Field(min_length=5, max_length=1000)
     hypothesis: str = Field(min_length=5, max_length=1000)
@@ -175,9 +182,10 @@ def _get_session(session_id: UUID) -> dict:
     response = (
         _db()
         .table("chat_sessions")
-        .select("id,title,status")
-        .eq("id", str(session_id))
-        .limit(1)
+        .select("*")
+        .eq("status", "active")
+        .order("updated_at", desc=True)
+        .limit(50)
         .execute()
     )
 
@@ -300,6 +308,103 @@ def list_sessions() -> dict:
         ) from exc
 
 
+@router.patch("/sessions/{session_id}")
+def rename_session(
+    session_id: UUID,
+    request: RenameSessionRequest,
+) -> dict:
+
+    _get_session(session_id)
+
+    title = request.title.strip()
+
+    if not title:
+        raise HTTPException(
+            status_code=400,
+            detail="Chat title cannot be empty.",
+        )
+
+    try:
+        response = (
+            _db()
+            .table("chat_sessions")
+            .update({
+                "title": title,
+                "updated_at": _now(),
+            })
+            .eq("id", str(session_id))
+            .eq("status", "active")
+            .select("*")
+            .execute()
+        )
+
+        if not response.data:
+            raise HTTPException(
+                status_code=404,
+                detail="Chat not found.",
+            )
+
+        return {
+            "success": True,
+            "session": response.data[0],
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception as exc:
+        logger.exception("Could not rename research chat.")
+
+        raise HTTPException(
+            status_code=502,
+            detail="Could not rename research chat.",
+        ) from exc
+        
+        
+@router.delete("/sessions/{session_id}")
+def delete_session(
+    session_id: UUID,
+) -> dict:
+
+    _get_session(session_id)
+
+    try:
+        response = (
+            _db()
+            .table("chat_sessions")
+            .update({
+                "status": "deleted",
+                "updated_at": _now(),
+            })
+            .eq("id", str(session_id))
+            .eq("status", "active")
+            .select("id")
+            .execute()
+        )
+
+        if not response.data:
+            raise HTTPException(
+                status_code=404,
+                detail="Chat not found.",
+            )
+
+        return {
+            "success": True,
+            "deleted_session_id": str(session_id),
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception as exc:
+        logger.exception("Could not delete research chat.")
+
+        raise HTTPException(
+            status_code=502,
+            detail="Could not delete research chat.",
+        ) from exc
+
+        
 @router.get("/sessions/{session_id}/messages")
 def get_session_messages(
     session_id: UUID,

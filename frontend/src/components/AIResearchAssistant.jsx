@@ -35,6 +35,71 @@ async function api(path, options = {}) {
   return data
 }
 
+async function streamChat(path, payload, onEvent) {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream'
+    },
+    body: JSON.stringify(payload)
+  })
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}))
+    throw new Error(
+      data.detail?.message ||
+      data.detail ||
+      `Request failed (${response.status})`
+    )
+  }
+
+  if (!response.body) {
+    throw new Error('Streaming response is not supported by this browser.')
+  }
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+
+  while (true) {
+    const { value, done } = await reader.read()
+
+    if (done) break
+
+    buffer += decoder.decode(value, { stream: true })
+
+    const blocks = buffer.split('\n\n')
+    buffer = blocks.pop() || ''
+
+    for (const block of blocks) {
+      const lines = block.split('\n')
+      let eventName = 'message'
+      let data = ''
+
+      for (const line of lines) {
+        if (line.startsWith('event:')) {
+          eventName = line.slice(6).trim()
+        } else if (line.startsWith('data:')) {
+          data += line.slice(5).trim()
+        }
+      }
+
+      if (!data) continue
+
+      let parsed
+
+      try {
+        parsed = JSON.parse(data)
+      } catch {
+        continue
+      }
+
+      onEvent(eventName, parsed)
+    }
+  }
+}
+
 function formatDate(value) {
   if (!value) return ''
 
@@ -319,7 +384,7 @@ export default function AIResearchAssistant() {
   const [initializing, setInitializing] = useState(true)
   const [error, setError] = useState('')
   const [runStatuses, setRunStatuses] = useState({})
-  const [campaignMode, setCampaignMode] = useState('auto')
+  const [campaignMode, setCampaignMode] = useState('semi_auto')
 
   const conversationRef = useRef(null)
   const inputRef = useRef(null)
@@ -504,17 +569,37 @@ export default function AIResearchAssistant() {
 
       setInput('')
 
-      await api(
-        `/ai-research/sessions/${sessionId}/chat`,
+      let completedResponse = null
+
+      await streamChat(
+        `/ai-research/sessions/${sessionId}/chat/stream`,
         {
-          method: 'POST',
-          body: JSON.stringify({
-            message,
-            client_message_id: clientMessageId,
-            campaign_mode: campaignMode
-          })
+          message,
+          client_message_id: clientMessageId,
+          campaign_mode: campaignMode
+        },
+        (event, data) => {
+          if (event === 'started') {
+            setError('')
+          }
+
+          if (event === 'completed') {
+            completedResponse = data
+          }
+
+          if (event === 'error') {
+            throw new Error(
+              data.detail?.message ||
+              data.detail ||
+              'Research assistant failed.'
+            )
+          }
         }
       )
+
+      if (!completedResponse) {
+        throw new Error('The stream ended without a completed response.')
+      }
 
       pendingMessageIdRef.current = null
 
@@ -530,6 +615,73 @@ export default function AIResearchAssistant() {
     } finally {
       setLoading(false)
       inputRef.current?.focus()
+    }
+  }
+
+  async function handleRenameChat(session) {
+    const newTitle = window.prompt(
+      'Rename conversation:',
+      session.title || 'Research conversation'
+    )
+
+    if (newTitle === null) return
+
+    const title = newTitle.trim()
+
+    if (!title) {
+      setError('Chat title cannot be empty.')
+      return
+    }
+
+    try {
+      const result = await api(
+        `/ai-research/sessions/${session.id}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ title })
+        }
+      )
+
+      setSessions(current =>
+        current.map(item =>
+          item.id === session.id
+            ? result.session
+            : item
+        )
+      )
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  async function handleDeleteChat(session) {
+    const confirmed = window.confirm(
+      `Delete "${session.title || 'Research conversation'}"? This removes it from chat history. Research records are retained.`
+    )
+
+    if (!confirmed) return
+
+    try {
+      await api(
+        `/ai-research/sessions/${session.id}`,
+        { method: 'DELETE' }
+      )
+
+      const remaining = sessions.filter(
+        item => item.id !== session.id
+      )
+
+      setSessions(remaining)
+
+      if (activeSessionId === session.id) {
+        if (remaining.length > 0) {
+          selectSession(remaining[0].id)
+        } else {
+          await createSession()
+        }
+      }
+    } catch (err) {
+      setError(err.message)
     }
   }
 
@@ -780,21 +932,46 @@ export default function AIResearchAssistant() {
 
         <div className="ai-chat-session-list">
           {sessions.map((session) => (
-            <button
+            <div
               key={session.id}
-              className={`ai-chat-session ${session.id === activeSessionId ? 'active' : ''
+              className={`ai-chat-session-row ${session.id === activeSessionId ? 'active' : ''
                 }`}
-              onClick={() => selectSession(session.id)}
-              disabled={loading || actionBusy}
             >
-              <span className="ai-chat-session-title">
-                {session.title || 'Research conversation'}
-              </span>
+              <button
+                type="button"
+                className="ai-chat-session"
+                onClick={() => selectSession(session.id)}
+                disabled={loading || actionBusy}
+              >
+                <span className="ai-chat-session-title">
+                  {session.title || 'Research conversation'}
+                </span>
 
-              <small>
-                {formatDate(session.updated_at || session.created_at)}
-              </small>
-            </button>
+                <small>
+                  {formatDate(session.updated_at || session.created_at)}
+                </small>
+              </button>
+
+              <div className="ai-chat-session-actions">
+                <button
+                  type="button"
+                  title="Rename chat"
+                  onClick={() => handleRenameChat(session)}
+                  disabled={loading || actionBusy}
+                >
+                  ✎
+                </button>
+
+                <button
+                  type="button"
+                  title="Delete chat"
+                  onClick={() => handleDeleteChat(session)}
+                  disabled={loading || actionBusy}
+                >
+                  ×
+                </button>
+              </div>
+            </div>
           ))}
 
           {sessions.length === 0 && !initializing && (

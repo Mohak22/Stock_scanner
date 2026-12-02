@@ -495,14 +495,14 @@ def test_new_research_invokes_initial_graph_and_saves_pending_proposal(
     assert result["ledger_id"] == "ledger-test-001"
     # Initial proposal must be linked to a newly created campaign.
     assert result["campaign_id"] == "campaign-test-001"
-    assert result["campaign_mode"] == "auto"
+    assert result["campaign_mode"] == "semi_auto"
     
     campaigns = db.tables["research_campaigns"]
     assert len(campaigns) == 1
     
     campaign = campaigns[0]
     assert campaign["status"] == "awaiting_approval"
-    assert campaign["mode"] == "auto"
+    assert campaign["mode"] == "semi_auto"
     assert campaign["max_experiments"] == 3
     assert campaign["completed_experiments"] == 0
     assert campaign["current_ledger_id"] == "ledger-test-001"
