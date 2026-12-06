@@ -29,13 +29,20 @@ from uuid import UUID, uuid4
 from typing import Any, Literal
 import threading
 import logging
+import asyncio
+import json
 
-from fastapi import APIRouter, HTTPException, BackgroundTasks
+from fastapi import (
+    APIRouter,
+    HTTPException,
+    BackgroundTasks,
+)
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from api.integrations.supabase_client import get_supabase_client
 from api.research.models import ResearchRequest
-
+from api.research.job import JobStatus, job_store
 from api.research_agent.agent import (
     propose_next_experiment,
     get_agent_provider,
@@ -109,6 +116,13 @@ class CreateSessionRequest(BaseModel):
     )
 
 
+class RenameSessionRequest(BaseModel):
+    title: str = Field(
+        min_length=1,
+        max_length=120,
+    )
+    
+    
 class ProposalRequest(BaseModel):
     research_question: str = Field(min_length=5, max_length=1000)
     hypothesis: str = Field(min_length=5, max_length=1000)
@@ -175,9 +189,10 @@ def _get_session(session_id: UUID) -> dict:
     response = (
         _db()
         .table("chat_sessions")
-        .select("id,title,status")
-        .eq("id", str(session_id))
-        .limit(1)
+        .select("*")
+        .eq("status", "active")
+        .order("updated_at", desc=True)
+        .limit(50)
         .execute()
     )
 
@@ -300,6 +315,103 @@ def list_sessions() -> dict:
         ) from exc
 
 
+@router.patch("/sessions/{session_id}")
+def rename_session(
+    session_id: UUID,
+    request: RenameSessionRequest,
+) -> dict:
+
+    _get_session(session_id)
+
+    title = request.title.strip()
+
+    if not title:
+        raise HTTPException(
+            status_code=400,
+            detail="Chat title cannot be empty.",
+        )
+
+    try:
+        response = (
+            _db()
+            .table("chat_sessions")
+            .update({
+                "title": title,
+                "updated_at": _now(),
+            })
+            .eq("id", str(session_id))
+            .eq("status", "active")
+            .select("*")
+            .execute()
+        )
+
+        if not response.data:
+            raise HTTPException(
+                status_code=404,
+                detail="Chat not found.",
+            )
+
+        return {
+            "success": True,
+            "session": response.data[0],
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception as exc:
+        logger.exception("Could not rename research chat.")
+
+        raise HTTPException(
+            status_code=502,
+            detail="Could not rename research chat.",
+        ) from exc
+        
+        
+@router.delete("/sessions/{session_id}")
+def delete_session(
+    session_id: UUID,
+) -> dict:
+
+    _get_session(session_id)
+
+    try:
+        response = (
+            _db()
+            .table("chat_sessions")
+            .update({
+                "status": "deleted",
+                "updated_at": _now(),
+            })
+            .eq("id", str(session_id))
+            .eq("status", "active")
+            .select("id")
+            .execute()
+        )
+
+        if not response.data:
+            raise HTTPException(
+                status_code=404,
+                detail="Chat not found.",
+            )
+
+        return {
+            "success": True,
+            "deleted_session_id": str(session_id),
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception as exc:
+        logger.exception("Could not delete research chat.")
+
+        raise HTTPException(
+            status_code=502,
+            detail="Could not delete research chat.",
+        ) from exc
+
+        
 @router.get("/sessions/{session_id}/messages")
 def get_session_messages(
     session_id: UUID,
@@ -1145,6 +1257,7 @@ def _process_campaign_after_completion(
 # APPROVED RESEARCH EXECUTION
 # ============================================================
 
+
 def _execute_approved_research(
     session_id: str,
     ledger_id: str,
@@ -1156,6 +1269,7 @@ def _execute_approved_research(
     Python research executor = source of truth.
     GitHub = canonical experiment storage.
     Supabase = workflow and campaign state.
+    The shared job store = live per-run progress for SSE.
     """
 
     db = _db()
@@ -1177,10 +1291,58 @@ def _execute_approved_research(
     if not claim.data:
         return
 
+    # Use the persisted agent_run_id as the shared progress ID.
+    job_store.create(job_id=run_id)
+
+    job_store.update(
+        run_id,
+        status=JobStatus.RUNNING,
+        progress=0,
+        stage="Starting approved research",
+    )
+
     campaign_id = None
 
-    try:
+    def update_run_progress(
+        progress: int,
+        stage: str,
+    ) -> None:
+        """
+        Executor callback.
 
+        The executor supplies actual stage transitions and its
+        duration-aware intermediate progress.
+        """
+
+        job_store.update(
+            run_id,
+            status=JobStatus.RUNNING,
+            progress=progress,
+            stage=stage,
+        )
+
+    def update_run_stage(
+        progress: int,
+        stage: str,
+        current_step: str,
+    ) -> None:
+        """
+        Update the visible progress and persisted agent-run milestone.
+        """
+
+        job_store.update(
+            run_id,
+            status=JobStatus.RUNNING,
+            progress=progress,
+            stage=stage,
+        )
+
+        db.table("agent_runs").update({
+            "current_step": current_step,
+            "updated_at": _now(),
+        }).eq("id", run_id).execute()
+
+    try:
         ledger = _get_ledger_entry(
             db,
             session_id,
@@ -1201,10 +1363,18 @@ def _execute_approved_research(
             proposal["research_request"]
         )
 
+        update_run_stage(
+            1,
+            "Preparing deterministic research execution",
+            "executing_research",
+        )
+
         # Existing deterministic executor.
+        # This is the same executor used by Research Cockpit.
         result = execute_research(
             research_request,
             repository=ResearchDataRepository(),
+            progress_callback=update_run_progress,
         )
 
         result["research_config"]["research_question"] = (
@@ -1219,10 +1389,11 @@ def _execute_approved_research(
             proposal["experiment_type"]
         )
 
-        db.table("agent_runs").update({
-            "current_step": "saving_experiment_to_github",
-            "updated_at": _now(),
-        }).eq("id", run_id).execute()
+        update_run_stage(
+            92,
+            "Saving experiment to GitHub",
+            "saving_experiment_to_github",
+        )
 
         # Existing canonical experiment persistence.
         saved = save_experiment(
@@ -1242,22 +1413,21 @@ def _execute_approved_research(
 
         evidence = _compact_evidence(result)
 
-        db.table("agent_runs").update({
-            "current_step": "interpreting_results",
-            "updated_at": _now(),
-        }).eq("id", run_id).execute()
+        update_run_stage(
+            96,
+            "Interpreting experiment results",
+            "interpreting_results",
+        )
 
         interpretation = None
         interpretation_usage = {}
 
         try:
-
             interpretation, interpretation_usage = (
                 _interpret_evidence(evidence)
             )
 
         except Exception:
-
             logger.exception(
                 "AI interpretation failed for run %s",
                 run_id,
@@ -1301,6 +1471,18 @@ def _execute_approved_research(
             "updated_at": _now(),
         }).eq("id", run_id).execute()
 
+        job_store.update(
+            run_id,
+            status=JobStatus.COMPLETED,
+            progress=100,
+            stage="Experiment completed",
+            result={
+                "experiment_id": saved["experiment_id"],
+                "commit_sha": saved["commit_sha"],
+                "evidence": evidence,
+            },
+        )
+
         # Persist chat response.
         db.table("chat_messages").insert({
             "session_id": session_id,
@@ -1323,20 +1505,16 @@ def _execute_approved_research(
             "updated_at": _now(),
         }).eq("id", session_id).execute()
 
-        # Campaign progression is deliberately isolated from the
-        # successful experiment persistence. If campaign progression
-        # fails, the experiment remains completed and canonical.
+        # Campaign progression remains isolated from successful
+        # experiment persistence.
         if campaign_id:
-
             try:
-
                 campaign = get_campaign(
                     db,
                     campaign_id,
                 )
 
                 if campaign.get("status") == "running":
-
                     campaign = _complete_campaign(
                         db,
                         campaign,
@@ -1344,14 +1522,12 @@ def _execute_approved_research(
                     )
 
                 if campaign.get("status") == "analysing":
-
                     _process_campaign_after_completion(
                         session_id,
                         campaign_id,
                     )
 
             except Exception:
-
                 logger.exception(
                     "Experiment completed, but campaign progression "
                     "could not be completed. Campaign: %s",
@@ -1359,14 +1535,12 @@ def _execute_approved_research(
                 )
 
     except Exception as exc:
-
         logger.exception(
             "Approved research execution failed: %s",
             run_id,
         )
 
         try:
-
             db.table("agent_runs").update({
                 "status": "failed",
                 "current_step": "failed",
@@ -1392,10 +1566,323 @@ def _execute_approved_research(
                 )
 
         except Exception:
-
             logger.exception(
                 "Could not persist execution failure."
             )
+
+        finally:
+            job_store.update(
+                run_id,
+                status=JobStatus.FAILED,
+                progress=100,
+                stage="Research execution failed",
+                error=str(exc),
+            )
+
+
+
+# ============================================================
+# AUTO CAMPAIGN PROGRESS STREAM
+# ============================================================
+
+@router.get(
+    "/sessions/{session_id}/campaigns/{campaign_id}/stream"
+)
+async def stream_auto_campaign_progress(
+    session_id: UUID,
+    campaign_id: UUID,
+):
+    """
+    Stream campaign-level progress for Auto mode.
+
+    This is intentionally different from the per-run Research
+    Cockpit stream. It tracks the entire bounded campaign.
+    """
+
+    _get_session(session_id)
+
+    db = _db()
+
+    try:
+        campaign = get_campaign(
+            db,
+            campaign_id,
+        )
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail="Research campaign not found.",
+        ) from exc
+
+    if str(campaign.get("session_id")) != str(session_id):
+        raise HTTPException(
+            status_code=404,
+            detail="Research campaign not found.",
+        )
+
+    if campaign.get("mode") != "auto":
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Campaign-level progress streaming is only "
+                "available for Auto mode."
+            ),
+        )
+
+    async def event_stream():
+        last_payload = None
+
+        while True:
+            try:
+                current = get_campaign(
+                    db,
+                    campaign_id,
+                )
+
+                completed = int(
+                    current.get("completed_experiments") or 0
+                )
+
+                maximum = max(
+                    1,
+                    int(current.get("max_experiments") or 3),
+                )
+
+                current_ledger_id = current.get(
+                    "current_ledger_id"
+                )
+
+                run_id = None
+                ledger_status = None
+                run_status = None
+                current_step = None
+                experiment_progress = 0
+                experiment_stage = "Waiting for experiment"
+
+                if current_ledger_id:
+                    ledger_response = (
+                        db.table("research_ledger")
+                        .select(
+                            "id,status,trial_number,agent_run_id"
+                        )
+                        .eq("id", str(current_ledger_id))
+                        .eq("session_id", str(session_id))
+                        .limit(1)
+                        .execute()
+                    )
+
+                    ledger_rows = ledger_response.data or []
+
+                    if ledger_rows:
+                        ledger = ledger_rows[0]
+
+                        run_id = ledger.get("agent_run_id")
+                        ledger_status = ledger.get("status")
+
+                        if ledger_status == "completed":
+                            experiment_progress = 100
+                            experiment_stage = "Experiment completed"
+
+                        elif ledger_status == "failed":
+                            experiment_progress = 100
+                            experiment_stage = "Experiment failed"
+
+                if run_id:
+                    run_response = (
+                        db.table("agent_runs")
+                        .select("id,status,current_step")
+                        .eq("id", str(run_id))
+                        .eq("session_id", str(session_id))
+                        .limit(1)
+                        .execute()
+                    )
+
+                    run_rows = run_response.data or []
+
+                    if run_rows:
+                        run_status = run_rows[0].get("status")
+                        current_step = run_rows[0].get("current_step")
+
+                    progress_job = job_store.get(str(run_id))
+
+                    if progress_job is not None:
+                        experiment_progress = progress_job.progress
+                        experiment_stage = progress_job.stage
+
+                        if progress_job.status == JobStatus.COMPLETED:
+                            experiment_progress = 100
+
+                        elif progress_job.status == JobStatus.FAILED:
+                            experiment_progress = 100
+
+                    elif current_step:
+                        # Fallback after a process restart, before the
+                        # recovered worker recreates the in-memory job.
+                        fallback_stages = {
+                            "queued_for_execution": (
+                                0,
+                                "Queued for execution",
+                            ),
+                            "recovered_approved_proposal": (
+                                0,
+                                "Recovering approved proposal",
+                            ),
+                            "recovered_after_restart": (
+                                0,
+                                "Recovering interrupted execution",
+                            ),
+                            "executing_research": (
+                                5,
+                                "Executing deterministic research",
+                            ),
+                            "saving_experiment_to_github": (
+                                92,
+                                "Saving experiment to GitHub",
+                            ),
+                            "interpreting_results": (
+                                96,
+                                "Interpreting experiment results",
+                            ),
+                            "completed": (
+                                100,
+                                "Experiment completed",
+                            ),
+                            "failed": (
+                                100,
+                                "Experiment failed",
+                            ),
+                        }
+
+                        (
+                            experiment_progress,
+                            experiment_stage,
+                        ) = fallback_stages.get(
+                            current_step,
+                            (
+                                experiment_progress,
+                                current_step.replace("_", " ").title(),
+                            ),
+                        )
+
+                status = current.get("status")
+                next_action = current.get("next_action")
+
+                # Campaign progress is a weighted combination of
+                # completed experiments and the active experiment.
+                # It is an estimate of campaign completion, not a
+                # prediction of elapsed execution time.
+                campaign_progress = (
+                    (
+                        completed
+                        + (
+                            experiment_progress / 100
+                            if status == "running"
+                            else 0
+                        )
+                    )
+                    / maximum
+                ) * 100
+
+                campaign_progress = round(
+                    min(100, campaign_progress),
+                    1,
+                )
+
+                if status == "analysing":
+                    campaign_stage = "Analysing completed experiment"
+
+                elif status == "proposing_next":
+                    campaign_stage = "Designing next experiment"
+
+                elif status == "awaiting_approval":
+                    campaign_stage = "Waiting for initial approval"
+
+                elif status == "running":
+                    campaign_stage = experiment_stage
+
+                elif status == "completed":
+                    campaign_stage = "Campaign completed"
+
+                elif status == "failed":
+                    campaign_stage = "Campaign failed"
+
+                elif status == "stopped":
+                    campaign_stage = "Campaign stopped"
+
+                elif status == "paused":
+                    campaign_stage = "Campaign paused"
+
+                else:
+                    campaign_stage = str(status or "Campaign status unknown")
+
+                payload = {
+                    "campaign_id": str(campaign_id),
+                    "mode": "auto",
+                    "status": status,
+                    "campaign_progress": campaign_progress,
+                    "completed_experiments": completed,
+                    "max_experiments": maximum,
+                    "current_iteration": current.get(
+                        "current_iteration"
+                    ),
+                    "current_experiment_progress": int(
+                        experiment_progress
+                    ),
+                    "current_experiment_stage": experiment_stage,
+                    "campaign_stage": campaign_stage,
+                    "next_action": next_action,
+                    "run_id": str(run_id) if run_id else None,
+                    "run_status": run_status,
+                    "updated_at": current.get("updated_at"),
+                }
+
+                payload_json = json.dumps(
+                    payload,
+                    default=str,
+                )
+
+                if payload_json != last_payload:
+                    yield (
+                        "event: campaign_progress\n"
+                        f"data: {payload_json}\n\n"
+                    )
+                    last_payload = payload_json
+
+                if status in {
+                    "completed",
+                    "failed",
+                    "stopped",
+                    "paused",
+                }:
+                    break
+
+            except Exception:
+                logger.exception(
+                    "Auto campaign SSE update failed: %s",
+                    campaign_id,
+                )
+
+                error_payload = json.dumps({
+                    "campaign_id": str(campaign_id),
+                    "error": "Could not refresh campaign progress.",
+                })
+
+                yield (
+                    "event: error\n"
+                    f"data: {error_payload}\n\n"
+                )
+
+            await asyncio.sleep(0.5)
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 # ============================================================

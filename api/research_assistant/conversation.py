@@ -13,6 +13,9 @@ import os
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 from typing import Literal
+import asyncio
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
@@ -53,7 +56,7 @@ ALLOWED_RESEARCH_ACTIONS = {
 class ChatMessageRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     client_message_id: str = Field(min_length=8, max_length=100)
-    campaign_mode: Literal['auto', 'semi_auto'] = 'auto'
+    campaign_mode: Literal["auto", "semi_auto"] = "semi_auto"
 
 
 def _now() -> str:
@@ -89,7 +92,7 @@ def _build_saved_chat_response(
         "agent_run_id": metadata.get("agent_run_id"),
         "ledger_id": metadata.get("ledger_id"),
         "campaign_id": metadata.get("campaign_id"),
-        "campaign_mode": metadata.get("campaign_mode", "auto"),
+        "campaign_mode": metadata.get("campaign_mode", "semi_auto"),
         "usage": metadata.get("usage", {}),
     }
 
@@ -694,7 +697,12 @@ def chat_with_research_assistant(
                     },
                 )
             saved_metadata = saved_user.get("metadata") or {}
-            if saved_metadata.get("campaign_mode", "auto") != request.campaign_mode:
+            saved_campaign_mode = saved_metadata.get("campaign_mode")
+            
+            if (
+                saved_campaign_mode is not None
+                and saved_campaign_mode != request.campaign_mode
+            ):
                 raise HTTPException(
                     status_code=409,
                     detail="This client_message_id was already used with a different campaign_mode.",

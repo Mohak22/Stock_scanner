@@ -2,6 +2,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import {
+  useAgentRunProgress,
+  useAutoCampaignProgress,
+} from '../hooks/useResearchProgress'
 import './AIResearchAssistant.css'
 
 const API_BASE_URL =
@@ -33,6 +37,71 @@ async function api(path, options = {}) {
   }
 
   return data
+}
+
+async function streamChat(path, payload, onEvent) {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream'
+    },
+    body: JSON.stringify(payload)
+  })
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}))
+    throw new Error(
+      data.detail?.message ||
+      data.detail ||
+      `Request failed (${response.status})`
+    )
+  }
+
+  if (!response.body) {
+    throw new Error('Streaming response is not supported by this browser.')
+  }
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+
+  while (true) {
+    const { value, done } = await reader.read()
+
+    if (done) break
+
+    buffer += decoder.decode(value, { stream: true })
+
+    const blocks = buffer.split('\n\n')
+    buffer = blocks.pop() || ''
+
+    for (const block of blocks) {
+      const lines = block.split('\n')
+      let eventName = 'message'
+      let data = ''
+
+      for (const line of lines) {
+        if (line.startsWith('event:')) {
+          eventName = line.slice(6).trim()
+        } else if (line.startsWith('data:')) {
+          data += line.slice(5).trim()
+        }
+      }
+
+      if (!data) continue
+
+      let parsed
+
+      try {
+        parsed = JSON.parse(data)
+      } catch {
+        continue
+      }
+
+      onEvent(eventName, parsed)
+    }
+  }
 }
 
 function formatDate(value) {
@@ -87,6 +156,8 @@ function ProposalCard({
   message,
   busy,
   runStatuses,
+  sessionId,
+  onRefreshMessages,
   onApprove,
   onReject,
   onRefresh
@@ -97,6 +168,35 @@ function ProposalCard({
   const workflowStatus = metadata.workflow_status
   const campaignId = metadata.campaign_id
   const campaignMode = metadata.campaign_mode
+  const persisted = runStatuses[runId]
+  const runState = persisted?.run?.status
+  const approvalState = persisted?.proposal?.approval_status
+
+  const isTerminal = ['completed', 'failed', 'cancelled', 'rejected']
+    .includes(runState) || approvalState === 'rejected'
+
+  const shouldTrackRun =
+    Boolean(runId) &&
+    approvalState === 'approved' &&
+    !isTerminal
+
+  const runProgress = useAgentRunProgress(
+    API_BASE_URL,
+    runId,
+    shouldTrackRun
+  )
+
+const campaignProgress = useAutoCampaignProgress(
+  API_BASE_URL,
+  sessionId,
+  campaignId,
+  Boolean(
+    sessionId &&
+    campaignId &&
+    campaignMode === 'auto' &&
+    approvalState === 'approved'
+  )
+)
   const [acknowledgeDevelopmentOnly, setAcknowledgeDevelopmentOnly] =
     useState(false)
 
@@ -109,10 +209,6 @@ function ProposalCard({
   if (workflowStatus !== 'proposal_saved' || !ledgerId || !runId) {
     return <MarkdownMessage content={message.content} />
   }
-
-  const persisted = runStatuses[runId]
-  const runState = persisted?.run?.status
-  const approvalState = persisted?.proposal?.approval_status
 
   const effectiveStatus =
     approvalState === 'rejected'
@@ -142,6 +238,46 @@ function ProposalCard({
     cancelled: 'CANCELLED',
     rejected: 'REJECTED',
     unknown: 'STATUS UNKNOWN'
+  }
+
+  const campaignLifecycle = {
+    awaiting_approval: {
+      label: 'Waiting for your approval',
+      description: 'The proposal is ready. Research will start after you approve it.',
+    },
+    approved: {
+      label: 'Approved — queued',
+      description: 'Your proposal has been approved and is waiting for execution.',
+    },
+    pending: {
+      label: 'Queued',
+      description: 'The experiment is waiting to start.',
+    },
+    running: {
+      label: 'Experiment in progress',
+      description: 'The deterministic research engine is executing the experiment.',
+    },
+    completed: {
+      label: 'Experiment completed',
+      description: 'The experiment has finished. Results are available for interpretation.',
+    },
+    failed: {
+      label: 'Experiment failed',
+      description: 'Execution failed. Review the backend error and logs.',
+    },
+    cancelled: {
+      label: 'Experiment cancelled',
+      description: 'This experiment was cancelled.',
+    },
+    rejected: {
+      label: 'Proposal rejected',
+      description: 'This proposal will not be executed.',
+    },
+  }
+
+  const lifecycle = campaignLifecycle[effectiveStatus] || {
+    label: 'Status unavailable',
+    description: 'Refresh the proposal status to retrieve the latest state.',
   }
 
   const canDecide =
@@ -228,6 +364,105 @@ function ProposalCard({
           </div>
         )}
       </div>
+
+      <div className="ai-campaign-lifecycle">
+        <div className="ai-campaign-lifecycle-header">
+          <strong>Research lifecycle</strong>
+          <span>{lifecycle.label}</span>
+        </div>
+
+        <p>{lifecycle.description}</p>
+
+        {campaignMode === 'auto' && campaignProgress.status && (
+          <div className="ai-campaign-lifecycle-details">
+            <span>
+              Campaign status: {campaignProgress.status}
+            </span>
+
+            {campaignProgress.campaignStage && (
+              <span>
+                Current stage: {campaignProgress.campaignStage}
+              </span>
+            )}
+
+            {campaignProgress.nextAction && (
+              <span>
+                Next action: {campaignProgress.nextAction}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {shouldTrackRun && (
+        <div className="ai-proposal-progress">
+          <h4>Experiment execution</h4>
+
+          <p>
+            {runProgress.stage || 'Waiting for execution updates'}
+          </p>
+
+          <div className="ai-progress-track">
+            <div
+              className="ai-progress-fill"
+              style={{
+                width: `${Math.min(99, runProgress.progress || 0)}%`
+              }}
+            />
+          </div>
+
+          <small>
+            {runProgress.progress || 0}% · {runProgress.status || 'Connecting'}
+          </small>
+
+          {runProgress.error && (
+            <p role="alert">{runProgress.error}</p>
+          )}
+
+          {campaignMode === 'auto' && campaignId && (
+            <div className="ai-campaign-progress">
+              <h4>Overall campaign progress</h4>
+
+              <p>{campaignProgress.campaignStage || 'Tracking campaign'}</p>
+
+              <div className="ai-progress-track">
+                <div
+                  className="ai-progress-fill"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      campaignProgress.campaignProgress || 0
+                    )}%`
+                  }}
+                />
+              </div>
+
+              <small>
+                {Math.round(campaignProgress.campaignProgress || 0)}% ·
+                {' '}{campaignProgress.completedExperiments || 0}/
+                {campaignProgress.maxExperiments || 3} experiments completed
+              </small>
+              {campaignProgress.currentIteration && (
+                <p>
+                  Current iteration: {campaignProgress.currentIteration}
+                </p>
+              )}
+
+              {campaignProgress.experimentStage && (
+                <p>
+                  Current experiment: {campaignProgress.experimentStage}
+                </p>
+              )}
+
+              {campaignProgress.nextAction && (
+                <p>
+                  Next action: {campaignProgress.nextAction}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {actionError && (
         <div className="ai-proposal-error" role="alert">
@@ -319,7 +554,7 @@ export default function AIResearchAssistant() {
   const [initializing, setInitializing] = useState(true)
   const [error, setError] = useState('')
   const [runStatuses, setRunStatuses] = useState({})
-  const [campaignMode, setCampaignMode] = useState('auto')
+  const [campaignMode, setCampaignMode] = useState('semi_auto')
 
   const conversationRef = useRef(null)
   const inputRef = useRef(null)
@@ -504,17 +739,37 @@ export default function AIResearchAssistant() {
 
       setInput('')
 
-      await api(
-        `/ai-research/sessions/${sessionId}/chat`,
+      let completedResponse = null
+
+      await streamChat(
+        `/ai-research/sessions/${sessionId}/chat/stream`,
         {
-          method: 'POST',
-          body: JSON.stringify({
-            message,
-            client_message_id: clientMessageId,
-            campaign_mode: campaignMode
-          })
+          message,
+          client_message_id: clientMessageId,
+          campaign_mode: campaignMode
+        },
+        (event, data) => {
+          if (event === 'started') {
+            setError('')
+          }
+
+          if (event === 'completed') {
+            completedResponse = data
+          }
+
+          if (event === 'error') {
+            throw new Error(
+              data.detail?.message ||
+              data.detail ||
+              'Research assistant failed.'
+            )
+          }
         }
       )
+
+      if (!completedResponse) {
+        throw new Error('The stream ended without a completed response.')
+      }
 
       pendingMessageIdRef.current = null
 
@@ -530,6 +785,73 @@ export default function AIResearchAssistant() {
     } finally {
       setLoading(false)
       inputRef.current?.focus()
+    }
+  }
+
+  async function handleRenameChat(session) {
+    const newTitle = window.prompt(
+      'Rename conversation:',
+      session.title || 'Research conversation'
+    )
+
+    if (newTitle === null) return
+
+    const title = newTitle.trim()
+
+    if (!title) {
+      setError('Chat title cannot be empty.')
+      return
+    }
+
+    try {
+      const result = await api(
+        `/ai-research/sessions/${session.id}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ title })
+        }
+      )
+
+      setSessions(current =>
+        current.map(item =>
+          item.id === session.id
+            ? result.session
+            : item
+        )
+      )
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  async function handleDeleteChat(session) {
+    const confirmed = window.confirm(
+      `Delete "${session.title || 'Research conversation'}"? This removes it from chat history. Research records are retained.`
+    )
+
+    if (!confirmed) return
+
+    try {
+      await api(
+        `/ai-research/sessions/${session.id}`,
+        { method: 'DELETE' }
+      )
+
+      const remaining = sessions.filter(
+        item => item.id !== session.id
+      )
+
+      setSessions(remaining)
+
+      if (activeSessionId === session.id) {
+        if (remaining.length > 0) {
+          selectSession(remaining[0].id)
+        } else {
+          await createSession()
+        }
+      }
+    } catch (err) {
+      setError(err.message)
     }
   }
 
@@ -780,21 +1102,46 @@ export default function AIResearchAssistant() {
 
         <div className="ai-chat-session-list">
           {sessions.map((session) => (
-            <button
+            <div
               key={session.id}
-              className={`ai-chat-session ${session.id === activeSessionId ? 'active' : ''
+              className={`ai-chat-session-row ${session.id === activeSessionId ? 'active' : ''
                 }`}
-              onClick={() => selectSession(session.id)}
-              disabled={loading || actionBusy}
             >
-              <span className="ai-chat-session-title">
-                {session.title || 'Research conversation'}
-              </span>
+              <button
+                type="button"
+                className="ai-chat-session"
+                onClick={() => selectSession(session.id)}
+                disabled={loading || actionBusy}
+              >
+                <span className="ai-chat-session-title">
+                  {session.title || 'Research conversation'}
+                </span>
 
-              <small>
-                {formatDate(session.updated_at || session.created_at)}
-              </small>
-            </button>
+                <small>
+                  {formatDate(session.updated_at || session.created_at)}
+                </small>
+              </button>
+
+              <div className="ai-chat-session-actions">
+                <button
+                  type="button"
+                  title="Rename chat"
+                  onClick={() => handleRenameChat(session)}
+                  disabled={loading || actionBusy}
+                >
+                  ✎
+                </button>
+
+                <button
+                  type="button"
+                  title="Delete chat"
+                  onClick={() => handleDeleteChat(session)}
+                  disabled={loading || actionBusy}
+                >
+                  ×
+                </button>
+              </div>
+            </div>
           ))}
 
           {sessions.length === 0 && !initializing && (
@@ -908,6 +1255,7 @@ export default function AIResearchAssistant() {
                             message={message}
                             busy={actionBusy}
                             runStatuses={runStatuses}
+                            sessionId={activeSessionId}
                             onApprove={handleApprove}
                             onReject={handleReject}
                             onRefresh={refreshRunStatus}
