@@ -762,3 +762,98 @@
     opacity: 1;
   }
 }
+
+.ai-proposal-progress {
+  margin-top: 14px;
+  padding: 13px;
+  border: 1px solid #24536a;
+  border-radius: 7px;
+  background: #071521;
+}
+
+.ai-proposal-progress h4,
+.ai-campaign-progress h4 {
+  margin: 0 0 9px;
+  color: #c9e1ed;
+  font-size: 12px;
+}
+
+.ai-proposal-progress p,
+.ai-campaign-progress p {
+  color: #9bb5c6;
+  font-size: 11px;
+}
+
+.ai-progress-track {
+  height: 7px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: #263b4b;
+}
+
+.ai-progress-fill {
+  height: 100%;
+  border-radius: 5px;
+  background: #36b9a0;
+  transition: width 300ms ease;
+}
+
+.ai-proposal-progress small {
+  display: block;
+  margin-top: 7px;
+  color: #9bb5c6;
+  font-size: 10px;
+}
+
+.ai-campaign-progress {
+  margin-top: 17px;
+  padding-top: 13px;
+  border-top: 1px solid #1c394c;
+}
+
+.ai-campaign-lifecycle {
+  margin-top: 13px;
+  padding: 12px;
+  border: 1px solid #31536a;
+  border-radius: 7px;
+  background: #0b1d2a;
+}
+
+.ai-campaign-lifecycle-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ai-campaign-lifecycle-header strong {
+  color: #c9e1ed;
+  font-size: 12px;
+}
+
+.ai-campaign-lifecycle-header span {
+  color: #48cde8;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.ai-campaign-lifecycle > p {
+  margin: 9px 0 0;
+  color: #9bb5c6;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.ai-campaign-lifecycle-details {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid #1c394c;
+}
+
+.ai-campaign-lifecycle-details span {
+  color: #9bb5c6;
+  font-size: 10px;
+}

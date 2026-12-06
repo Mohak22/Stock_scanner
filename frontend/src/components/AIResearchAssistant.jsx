@@ -2,6 +2,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import {
+  useAgentRunProgress,
+  useAutoCampaignProgress,
+} from '../hooks/useResearchProgress'
 import './AIResearchAssistant.css'
 
 const API_BASE_URL =
@@ -152,6 +156,8 @@ function ProposalCard({
   message,
   busy,
   runStatuses,
+  sessionId,
+  onRefreshMessages,
   onApprove,
   onReject,
   onRefresh
@@ -162,6 +168,35 @@ function ProposalCard({
   const workflowStatus = metadata.workflow_status
   const campaignId = metadata.campaign_id
   const campaignMode = metadata.campaign_mode
+  const persisted = runStatuses[runId]
+  const runState = persisted?.run?.status
+  const approvalState = persisted?.proposal?.approval_status
+
+  const isTerminal = ['completed', 'failed', 'cancelled', 'rejected']
+    .includes(runState) || approvalState === 'rejected'
+
+  const shouldTrackRun =
+    Boolean(runId) &&
+    approvalState === 'approved' &&
+    !isTerminal
+
+  const runProgress = useAgentRunProgress(
+    API_BASE_URL,
+    runId,
+    shouldTrackRun
+  )
+
+const campaignProgress = useAutoCampaignProgress(
+  API_BASE_URL,
+  sessionId,
+  campaignId,
+  Boolean(
+    sessionId &&
+    campaignId &&
+    campaignMode === 'auto' &&
+    approvalState === 'approved'
+  )
+)
   const [acknowledgeDevelopmentOnly, setAcknowledgeDevelopmentOnly] =
     useState(false)
 
@@ -174,10 +209,6 @@ function ProposalCard({
   if (workflowStatus !== 'proposal_saved' || !ledgerId || !runId) {
     return <MarkdownMessage content={message.content} />
   }
-
-  const persisted = runStatuses[runId]
-  const runState = persisted?.run?.status
-  const approvalState = persisted?.proposal?.approval_status
 
   const effectiveStatus =
     approvalState === 'rejected'
@@ -207,6 +238,46 @@ function ProposalCard({
     cancelled: 'CANCELLED',
     rejected: 'REJECTED',
     unknown: 'STATUS UNKNOWN'
+  }
+
+  const campaignLifecycle = {
+    awaiting_approval: {
+      label: 'Waiting for your approval',
+      description: 'The proposal is ready. Research will start after you approve it.',
+    },
+    approved: {
+      label: 'Approved — queued',
+      description: 'Your proposal has been approved and is waiting for execution.',
+    },
+    pending: {
+      label: 'Queued',
+      description: 'The experiment is waiting to start.',
+    },
+    running: {
+      label: 'Experiment in progress',
+      description: 'The deterministic research engine is executing the experiment.',
+    },
+    completed: {
+      label: 'Experiment completed',
+      description: 'The experiment has finished. Results are available for interpretation.',
+    },
+    failed: {
+      label: 'Experiment failed',
+      description: 'Execution failed. Review the backend error and logs.',
+    },
+    cancelled: {
+      label: 'Experiment cancelled',
+      description: 'This experiment was cancelled.',
+    },
+    rejected: {
+      label: 'Proposal rejected',
+      description: 'This proposal will not be executed.',
+    },
+  }
+
+  const lifecycle = campaignLifecycle[effectiveStatus] || {
+    label: 'Status unavailable',
+    description: 'Refresh the proposal status to retrieve the latest state.',
   }
 
   const canDecide =
@@ -293,6 +364,105 @@ function ProposalCard({
           </div>
         )}
       </div>
+
+      <div className="ai-campaign-lifecycle">
+        <div className="ai-campaign-lifecycle-header">
+          <strong>Research lifecycle</strong>
+          <span>{lifecycle.label}</span>
+        </div>
+
+        <p>{lifecycle.description}</p>
+
+        {campaignMode === 'auto' && campaignProgress.status && (
+          <div className="ai-campaign-lifecycle-details">
+            <span>
+              Campaign status: {campaignProgress.status}
+            </span>
+
+            {campaignProgress.campaignStage && (
+              <span>
+                Current stage: {campaignProgress.campaignStage}
+              </span>
+            )}
+
+            {campaignProgress.nextAction && (
+              <span>
+                Next action: {campaignProgress.nextAction}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {shouldTrackRun && (
+        <div className="ai-proposal-progress">
+          <h4>Experiment execution</h4>
+
+          <p>
+            {runProgress.stage || 'Waiting for execution updates'}
+          </p>
+
+          <div className="ai-progress-track">
+            <div
+              className="ai-progress-fill"
+              style={{
+                width: `${Math.min(99, runProgress.progress || 0)}%`
+              }}
+            />
+          </div>
+
+          <small>
+            {runProgress.progress || 0}% · {runProgress.status || 'Connecting'}
+          </small>
+
+          {runProgress.error && (
+            <p role="alert">{runProgress.error}</p>
+          )}
+
+          {campaignMode === 'auto' && campaignId && (
+            <div className="ai-campaign-progress">
+              <h4>Overall campaign progress</h4>
+
+              <p>{campaignProgress.campaignStage || 'Tracking campaign'}</p>
+
+              <div className="ai-progress-track">
+                <div
+                  className="ai-progress-fill"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      campaignProgress.campaignProgress || 0
+                    )}%`
+                  }}
+                />
+              </div>
+
+              <small>
+                {Math.round(campaignProgress.campaignProgress || 0)}% ·
+                {' '}{campaignProgress.completedExperiments || 0}/
+                {campaignProgress.maxExperiments || 3} experiments completed
+              </small>
+              {campaignProgress.currentIteration && (
+                <p>
+                  Current iteration: {campaignProgress.currentIteration}
+                </p>
+              )}
+
+              {campaignProgress.experimentStage && (
+                <p>
+                  Current experiment: {campaignProgress.experimentStage}
+                </p>
+              )}
+
+              {campaignProgress.nextAction && (
+                <p>
+                  Next action: {campaignProgress.nextAction}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {actionError && (
         <div className="ai-proposal-error" role="alert">
@@ -1085,6 +1255,7 @@ export default function AIResearchAssistant() {
                             message={message}
                             busy={actionBusy}
                             runStatuses={runStatuses}
+                            sessionId={activeSessionId}
                             onApprove={handleApprove}
                             onReject={handleReject}
                             onRefresh={refreshRunStatus}
