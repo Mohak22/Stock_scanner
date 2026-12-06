@@ -174,21 +174,6 @@ function ProposalCard({
   const runState = persisted?.run?.status
   const approvalState = persisted?.proposal?.approval_status
 
-  const campaignStatus =
-    persisted?.campaign?.status ||
-    campaignProgress.status
-
-  const terminalCampaignStates = [
-    'completed',
-    'failed',
-    'stopped',
-  ]
-
-  const canStopCampaign =
-    Boolean(campaignId) &&
-    !terminalCampaignStates.includes(campaignStatus) &&
-    approvalState !== 'rejected'
-
   const isTerminal = ['completed', 'failed', 'cancelled', 'rejected']
     .includes(runState) || approvalState === 'rejected'
 
@@ -216,6 +201,21 @@ function ProposalCard({
     )
   )
 
+    const campaignStatus =
+    persisted?.campaign?.status ||
+    campaignProgress.status
+
+  const terminalCampaignStates = [
+    'completed',
+    'failed',
+    'stopped',
+  ]
+
+  const canStopCampaign =
+    Boolean(campaignId) &&
+    !terminalCampaignStates.includes(campaignStatus) &&
+    approvalState !== 'rejected'
+    
   useEffect(() => {
     const terminalCampaignStates = [
       'completed',
