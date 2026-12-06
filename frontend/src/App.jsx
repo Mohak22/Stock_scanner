@@ -1,4 +1,5 @@
-import { useState } from 'react'
+
+import { useEffect, useState } from 'react'
 import './App.css'
 
 import Sidebar from './components/Sidebar'
@@ -15,6 +16,9 @@ import StrategyDetail from './components/strategies/StrategyDetail'
 
 import LiveTrading from './components/LiveTrading'
 
+const API_BASE_URL =
+    import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000'
+
 function App() {
     const [activePage, setActivePage] =
         useState('research')
@@ -24,6 +28,58 @@ function App() {
 
     const [selectedStrategy, setSelectedStrategy] =
         useState(null)
+
+    const [marketData, setMarketData] = useState(null)
+    const [marketError, setMarketError] = useState('')
+
+    // --------------------------------------------------
+    // MARKET DATA
+    // --------------------------------------------------
+
+    useEffect(() => {
+        let active = true
+
+        async function loadMarketData() {
+            try {
+                const response = await fetch(
+                    `${API_BASE_URL}/market/overview`
+                )
+
+                if (!response.ok) {
+                    throw new Error(
+                        `Market API returned ${response.status}`
+                    )
+                }
+
+                const data = await response.json()
+
+                if (active) {
+                    setMarketData(data)
+                    setMarketError('')
+                }
+            } catch (error) {
+                if (active) {
+                    setMarketError(error.message)
+                }
+            }
+        }
+
+        loadMarketData()
+
+        const intervalId = window.setInterval(
+            loadMarketData,
+            60_000
+        )
+
+        return () => {
+            active = false
+            window.clearInterval(intervalId)
+        }
+    }, [])
+
+    // --------------------------------------------------
+    // EXPERIMENT NAVIGATION
+    // --------------------------------------------------
 
     function openExperiment(experiment) {
         setSelectedExperimentId(
@@ -39,6 +95,10 @@ function App() {
         setActivePage('experiments')
     }
 
+    // --------------------------------------------------
+    // STRATEGY NAVIGATION
+    // --------------------------------------------------
+
     function openStrategy(strategy) {
         setSelectedStrategy(strategy)
 
@@ -51,60 +111,75 @@ function App() {
         setActivePage('strategies')
     }
 
+    // --------------------------------------------------
+    // PAGE RENDERING
+    // --------------------------------------------------
+
+    function renderPage() {
+        switch (activePage) {
+
+            case 'research':
+                return <ResearchConfig />
+
+            case 'ai-research':
+                return <AIResearchAssistant />
+
+            case 'experiments':
+                return (
+                    <ExperimentHistory
+                        onOpenExperiment={openExperiment}
+                    />
+                )
+
+            case 'experiment-detail':
+                return (
+                    <ExperimentDetail
+                        experimentId={selectedExperimentId}
+                        onBack={backToExperimentHistory}
+                    />
+                )
+
+            case 'strategies':
+                return (
+                    <StrategyLibrary
+                        onOpenStrategy={openStrategy}
+                    />
+                )
+
+            case 'strategy-detail':
+                return (
+                    <StrategyDetail
+                        strategy={selectedStrategy}
+                        onBack={backToStrategyLibrary}
+                    />
+                )
+
+            case 'live-trading':
+                return <LiveTrading />
+
+            default:
+                return <ResearchConfig />
+        }
+    }
+
     return (
         <div className="app">
 
             <Sidebar
                 activePage={activePage}
                 setActivePage={setActivePage}
+                marketData={marketData}
             />
 
             <div className="workspace">
 
-                <TopBar />
+                <TopBar
+                    marketData={marketData}
+                    marketError={marketError}
+                />
 
                 <main className="main-content">
-
-                    {activePage === 'research' && (
-                        <ResearchConfig />
-                    )}
-
-                    {activePage === 'ai-research' && (
-                        <AIResearchAssistant />
-                    )}
-
-                    {activePage === 'experiments' && (
-                        <ExperimentHistory
-                            onOpenExperiment={openExperiment}
-                        />
-                    )}
-
-                    {activePage === 'experiment-detail' &&
-                        selectedExperimentId && (
-                            <ExperimentDetail
-                                experimentId={selectedExperimentId}
-                                onBack={backToExperimentHistory}
-                            />
-                        )}
-
-                    {activePage === 'strategies' && (
-                        <StrategyLibrary
-                            onOpenStrategy={openStrategy}
-                        />
-                    )}
-
-                    {activePage === 'strategy-detail' &&
-                        selectedStrategy && (
-                            <StrategyDetail
-                                strategy={selectedStrategy}
-                                onBack={backToStrategyLibrary}
-                            />
-                        )}
-
-                    {activePage === 'live-trading' && (
-                        <LiveTrading />
-                    )}
-
+                    {renderPage()}
                 </main>
 
             </div>

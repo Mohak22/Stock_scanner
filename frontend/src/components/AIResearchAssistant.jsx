@@ -158,8 +158,10 @@ function ProposalCard({
   runStatuses,
   sessionId,
   onRefreshMessages,
+  isLatestCampaignProposal,
   onApprove,
   onReject,
+  onStopCampaign,
   onRefresh
 }) {
   const metadata = message.metadata || {}
@@ -171,6 +173,21 @@ function ProposalCard({
   const persisted = runStatuses[runId]
   const runState = persisted?.run?.status
   const approvalState = persisted?.proposal?.approval_status
+
+  const campaignStatus =
+    persisted?.campaign?.status ||
+    campaignProgress.status
+
+  const terminalCampaignStates = [
+    'completed',
+    'failed',
+    'stopped',
+  ]
+
+  const canStopCampaign =
+    Boolean(campaignId) &&
+    !terminalCampaignStates.includes(campaignStatus) &&
+    approvalState !== 'rejected'
 
   const isTerminal = ['completed', 'failed', 'cancelled', 'rejected']
     .includes(runState) || approvalState === 'rejected'
@@ -186,17 +203,77 @@ function ProposalCard({
     shouldTrackRun
   )
 
-const campaignProgress = useAutoCampaignProgress(
-  API_BASE_URL,
-  sessionId,
-  campaignId,
-  Boolean(
-    sessionId &&
-    campaignId &&
-    campaignMode === 'auto' &&
-    approvalState === 'approved'
+  const campaignProgress = useAutoCampaignProgress(
+    API_BASE_URL,
+    sessionId,
+    campaignId,
+    Boolean(
+      sessionId &&
+      campaignId &&
+      campaignMode === 'auto' &&
+      approvalState === 'approved' &&
+      isLatestCampaignProposal
+    )
   )
-)
+
+  useEffect(() => {
+    const terminalCampaignStates = [
+      'completed',
+      'failed',
+      'stopped',
+      'paused',
+    ]
+
+    if (
+      campaignMode !== 'auto' ||
+      !campaignId ||
+      !isLatestCampaignProposal ||
+      approvalState !== 'approved' ||
+      terminalCampaignStates.includes(campaignProgress.status)
+    ) {
+      return undefined
+    }
+
+    let cancelled = false
+    let timeoutId
+
+    const refreshConversation = async () => {
+      try {
+        await onRefreshMessages(sessionId)
+      } catch (error) {
+        console.error(
+          'Could not refresh campaign conversation:',
+          error
+        )
+      }
+
+      if (!cancelled) {
+        timeoutId = window.setTimeout(
+          refreshConversation,
+          3000
+        )
+      }
+    }
+
+    timeoutId = window.setTimeout(
+      refreshConversation,
+      3000
+    )
+
+    return () => {
+      cancelled = true
+      window.clearTimeout(timeoutId)
+    }
+  }, [
+    campaignMode,
+    campaignId,
+    isLatestCampaignProposal,
+    approvalState,
+    campaignProgress.status,
+    sessionId,
+    onRefreshMessages,
+  ])
+
   const [acknowledgeDevelopmentOnly, setAcknowledgeDevelopmentOnly] =
     useState(false)
 
@@ -319,6 +396,29 @@ const campaignProgress = useAutoCampaignProgress(
     try {
       await onReject({ ledgerId })
       setActionStatus('Proposal rejected.')
+    } catch (error) {
+      setActionError(error.message)
+    }
+  }
+
+  async function handleStopCampaign() {
+    const confirmed = window.confirm(
+      'Stop this research campaign? Any currently running research operation will finish safely before execution stops.'
+    )
+
+    if (!confirmed) return
+
+    setActionError('')
+    setActionStatus('')
+
+    try {
+      await onStopCampaign({ campaignId })
+
+      setActionStatus(
+        'Campaign stop requested. The current operation will finish safely.'
+      )
+
+      await onRefresh(runId)
     } catch (error) {
       setActionError(error.message)
     }
@@ -517,6 +617,17 @@ const campaignProgress = useAutoCampaignProgress(
               Reject
             </button>
           </>
+        )}
+
+        {canStopCampaign && (
+          <button
+            type="button"
+            className="ai-proposal-reject"
+            onClick={handleStopCampaign}
+            disabled={busy}
+          >
+            Stop campaign
+          </button>
         )}
 
         <button
@@ -913,6 +1024,27 @@ export default function AIResearchAssistant() {
     }
   }
 
+  async function handleStopCampaign({ campaignId }) {
+    if (!activeSessionId || !campaignId) {
+      throw new Error('Campaign or session ID is missing.')
+    }
+
+    setActionBusy(true)
+
+    try {
+      await api(
+        `/ai-research/sessions/${activeSessionId}/campaigns/${campaignId}/stop`,
+        {
+          method: 'POST',
+        }
+      )
+
+      await loadMessages(activeSessionId)
+    } finally {
+      setActionBusy(false)
+    }
+  }
+
   async function refreshRunStatus(runId) {
     if (!activeSessionId || !runId) return
 
@@ -942,6 +1074,16 @@ export default function AIResearchAssistant() {
     setRunStatuses({})
     setActiveSessionId(sessionId)
   }
+
+  const latestAutoCampaignMessage = [...messages]
+    .reverse()
+    .find(
+      (message) =>
+        message.role === 'assistant' &&
+        message.metadata?.workflow_status === 'proposal_saved' &&
+        message.metadata?.campaign_mode === 'auto' &&
+        message.metadata?.campaign_id
+    )
 
   return (
     <section className="ai-chat-page">
@@ -1256,8 +1398,13 @@ export default function AIResearchAssistant() {
                             busy={actionBusy}
                             runStatuses={runStatuses}
                             sessionId={activeSessionId}
+                            onRefreshMessages={loadMessages}
+                            isLatestCampaignProposal={
+                              message.id === latestAutoCampaignMessage?.id
+                            }
                             onApprove={handleApprove}
                             onReject={handleReject}
+                            onStopCampaign={handleStopCampaign}
                             onRefresh={refreshRunStatus}
                           />
 

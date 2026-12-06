@@ -49,8 +49,13 @@ body {
 }
 
 .brand-icon {
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
   color: #00d9ff;
-  font-size: 28px;
 }
 
 .brand h2 {
@@ -132,10 +137,6 @@ body {
   font-size: 11px;
 }
 
-.market-row span:last-child {
-  color: #00e69a;
-}
-
 /* MAIN AREA */
 
 /* WORKSPACE */
@@ -183,22 +184,43 @@ body {
   display: flex;
   align-items: center;
   gap: 7px;
-
   font-size: 10px;
   letter-spacing: 0.8px;
+  font-weight: 700;
+}
 
+.market-status.green {
   color: #00e69a;
+}
+
+.market-status.red {
+  color: #ff647c;
+}
+
+.market-status.yellow {
+  color: #f4c95d;
 }
 
 .status-dot {
   width: 7px;
   height: 7px;
-
   border-radius: 50%;
+  flex-shrink: 0;
+}
 
+.market-status.green .status-dot {
   background: #00e69a;
-
   box-shadow: 0 0 8px rgba(0, 230, 154, 0.8);
+}
+
+.market-status.red .status-dot {
+  background: #ff647c;
+  box-shadow: 0 0 8px rgba(255, 100, 124, 0.7);
+}
+
+.market-status.yellow .status-dot {
+  background: #f4c95d;
+  box-shadow: 0 0 8px rgba(244, 201, 93, 0.7);
 }
 
 /* TOP BAR RIGHT */
@@ -228,7 +250,47 @@ body {
 }
 
 .topbar-market small {
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.topbar-market small.positive,
+.market-row .positive {
   color: #00e69a;
+}
+
+.topbar-market small.negative,
+.market-row .negative {
+  color: #ff647c;
+}
+
+.topbar-market small.neutral,
+.market-row .neutral {
+  color: #8caebe;
+}
+
+.topbar-market small.unavailable,
+.market-row .unavailable {
+  color: #f4c95d;
+}
+
+.topbar-market-source {
+  color: #607b8e;
+  font-size: 9px;
+  white-space: nowrap;
+}
+
+.market-row .positive,
+.market-row .negative,
+.market-row .neutral,
+.market-row .unavailable {
+  font-weight: 700;
+}
+
+.market-snapshot-loading {
+  padding: 6px 0;
+  color: #607b8e;
+  font-size: 10px;
 }
 
 /* THEME BUTTON */

@@ -39,6 +39,7 @@ from api.research.dataset import get_dataset_info
 from api.research.models import ResearchRequest
 from api.research.executor import execute_research
 from api.research.job import JobStatus, job_store
+from api.market_data import get_market_overview
 
 # Routes with write, broker, or LLM capabilities are not imported in Demo Mode.
 if not DEMO_MODE:
@@ -200,6 +201,25 @@ def health() -> HealthResponse:
         data_repository_reachable=status["reachable"],
         error=status["error"],
     )
+
+
+# ======================================================================
+# MARKET OVERVIEW
+# ======================================================================
+
+@app.get(
+    "/market/overview",
+    tags=["market"],
+)
+def market_overview() -> dict:
+    try:
+        return get_market_overview()
+
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Market data service failed: {exc}",
+        ) from exc
 
 
 # ======================================================================
@@ -503,6 +523,7 @@ async def research_job_stream(
             if current_job.status in {
                 JobStatus.COMPLETED,
                 JobStatus.FAILED,
+                JobStatus.CANCELLED,
             }:
                 break
 

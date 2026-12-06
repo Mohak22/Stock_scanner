@@ -53,6 +53,9 @@ ProgressCallback = Callable[[int, str], None]
 
 logger = logging.getLogger(__name__)
 
+class ResearchCancelled(RuntimeError):
+    """Raised when a research campaign is stopped by the user."""
+    
 # ============================================================
 # GRANULAR PROGRESS SYSTEM
 # ============================================================
@@ -81,10 +84,16 @@ class ProgressTracker:
     def __init__(
         self,
         callback: ProgressCallback | None = None,
+        cancel_check: Callable[[], bool] | None = None,
     ) -> None:
         self.callback = callback
+        self.cancel_check = cancel_check
         self._lock = threading.Lock()
         self._last_progress = 0
+    
+    def check_cancelled(self) -> None:
+        if self.cancel_check is not None and self.cancel_check():
+            raise ResearchCancelled("Campaign stopped by user.")
 
     def report(
         self,
@@ -145,7 +154,9 @@ class ProgressTracker:
         end = int(end)
 
         if end <= start:
-            return function()
+            result = function()
+            self.check_cancelled()
+            return result
 
         # The maximum progress while the real function is still
         # running. Keep a small safety margin so we never show
@@ -243,13 +254,17 @@ class ProgressTracker:
             )
 
         worker_thread.join()
-
+        
         # ----------------------------------------------------
         # REAL OPERATION FAILED
         # ----------------------------------------------------
-
+        
         if "error" in error_holder:
             raise error_holder["error"]
+        
+        # The expensive operation has safely finished.
+        # Honour a stop request before proceeding to the next stage.
+        self.check_cancelled()
 
         # ----------------------------------------------------
         # REAL OPERATION FINISHED
@@ -272,6 +287,7 @@ def execute_research(
     *,
     repository: ResearchDataRepository,
     progress_callback: ProgressCallback | None = None,
+    cancel_check: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """
     Execute the existing Research Cockpit research pipeline.
@@ -286,6 +302,7 @@ def execute_research(
 
     tracker = ProgressTracker(
         callback=progress_callback,
+        cancel_check=cancel_check,
     )
 
     # ----------------------------------------------------------
@@ -303,6 +320,8 @@ def execute_research(
 
     data_revision = repository.get_revision()
 
+    tracker.check_cancelled()
+
     tracker.report(
         2,
         "Starting research",
@@ -316,6 +335,8 @@ def execute_research(
             ref=data_revision,
         )
     )
+
+    tracker.check_cancelled()
 
     tracker.report(
         3,
@@ -334,6 +355,8 @@ def execute_research(
         progress: int,
         stage: str,
     ) -> None:
+        tracker.check_cancelled()
+    
         tracker.report(
             progress,
             stage,
