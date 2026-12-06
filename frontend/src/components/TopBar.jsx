@@ -47,7 +47,7 @@ function MarketQuote({ quote }) {
   )
 }
 
-function TopBar({ marketData, marketError }) {
+function TopBar({ marketData, marketError, theme, onToggleTheme }) {
   const market = marketData?.market
 
   const statusClass = market?.color || 'red'
@@ -88,8 +88,14 @@ function TopBar({ marketData, marketError }) {
               : 'Connecting to market data…'}
         </div>
 
-        <button className="theme-button" type="button">
-          ◐
+        <button
+          className="theme-button"
+          type="button"
+          onClick={onToggleTheme}
+          aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+          title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+        >
+          {theme === 'dark' ? '☀' : '☾'}
         </button>
 
         <div className="user-profile">
