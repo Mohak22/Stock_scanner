@@ -30,6 +30,18 @@ function App() {
         useState(null)
 
     const [marketData, setMarketData] = useState(null)
+    const [theme, setTheme] = useState(
+        () => window.localStorage.getItem('stockscanner-theme') || 'light'
+    )
+
+    useEffect(() => {
+        document.documentElement.dataset.theme = theme
+        window.localStorage.setItem('stockscanner-theme', theme)
+    }, [theme])
+
+    function toggleTheme() {
+        setTheme(current => current === 'dark' ? 'light' : 'dark')
+    }
     const [marketError, setMarketError] = useState('')
 
     // --------------------------------------------------
@@ -169,6 +181,7 @@ function App() {
                 activePage={activePage}
                 setActivePage={setActivePage}
                 marketData={marketData}
+                theme={theme}
             />
 
             <div className="workspace">
@@ -176,6 +189,8 @@ function App() {
                 <TopBar
                     marketData={marketData}
                     marketError={marketError}
+                    theme={theme}
+                    onToggleTheme={toggleTheme}
                 />
 
                 <main className="main-content">
