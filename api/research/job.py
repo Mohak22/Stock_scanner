@@ -5,6 +5,7 @@ Created on Mon Sep 21 10:53:57 2026
 @author: mohak
 """
 
+
 """
 Research job lifecycle and in-memory job store.
 """
@@ -22,6 +23,7 @@ class JobStatus(str, Enum):
     RUNNING = "RUNNING"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
+    CANCELLED = "CANCELLED"
 
 
 @dataclass
@@ -59,7 +61,7 @@ class ResearchJob:
         if progress is not None:
             self.progress = max(
                 self.progress,
-                min(100, progress),
+                min(100, int(progress)),
             )
 
         if stage is not None:
@@ -92,14 +94,30 @@ class JobStore:
         self._jobs: dict[str, ResearchJob] = {}
         self._lock = Lock()
 
-    def create(self) -> ResearchJob:
+    def create(
+        self,
+        job_id: str | None = None,
+    ) -> ResearchJob:
+        """
+        Create a progress job.
 
-        job = ResearchJob(
-            job_id=str(uuid4())
-        )
+        Normal Research Cockpit runs receive a generated ID.
+        AI research runs can supply their persisted agent_run_id.
+        """
+
+        resolved_id = str(job_id or uuid4())
 
         with self._lock:
-            self._jobs[job.job_id] = job
+            existing = self._jobs.get(resolved_id)
+
+            if existing is not None:
+                return existing
+
+            job = ResearchJob(
+                job_id=resolved_id
+            )
+
+            self._jobs[resolved_id] = job
 
         return job
 
@@ -123,7 +141,6 @@ class JobStore:
     ) -> ResearchJob:
 
         with self._lock:
-
             job = self._jobs.get(job_id)
 
             if job is None:
@@ -152,7 +169,6 @@ class JobStore:
         )
 
         with self._lock:
-
             expired_jobs = [
                 job_id
                 for job_id, job in self._jobs.items()

@@ -1,9 +1,81 @@
-function Sidebar({ activePage, setActivePage }) {
+
+function formatPrice(value) {
+  if (value === null || value === undefined) return '—'
+
+  return new Intl.NumberFormat('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(value)
+}
+
+function formatChange(value) {
+  if (value === null || value === undefined) return '—'
+
+  return `${value > 0 ? '+' : ''}${value.toFixed(2)}%`
+}
+
+function MarketSnapshotRow({ quote }) {
+  if (!quote) return null
+
+  const changeClass = !quote.available
+    ? 'unavailable'
+    : quote.change_percent > 0
+      ? 'positive'
+      : quote.change_percent < 0
+        ? 'negative'
+        : 'neutral'
+
+  return (
+    <div className="market-row">
+      <span>{quote.name}</span>
+
+      <span className={changeClass}>
+        {quote.available
+          ? formatChange(quote.change_percent)
+          : 'Unavailable'}
+      </span>
+    </div>
+  )
+}
+
+function Sidebar({
+  activePage,
+  setActivePage,
+  marketData,
+}) {
+  const indices = marketData?.indices
+
   return (
     <aside className="sidebar">
 
       <div className="brand">
-        <div className="brand-icon">◉</div>
+        <div className="brand-icon">
+          <svg
+            viewBox="0 0 32 32"
+            width="30"
+            height="30"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+          >
+            <path
+              d="M5 25V18M12 25V11M19 25V15M26 25V6"
+              stroke="currentColor"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+            />
+            <path
+              d="M4 8L11 13L18 9L27 4"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <circle cx="4" cy="8" r="2" fill="currentColor" />
+            <circle cx="11" cy="13" r="2" fill="currentColor" />
+            <circle cx="18" cy="9" r="2" fill="currentColor" />
+            <circle cx="27" cy="4" r="2" fill="currentColor" />
+          </svg>
+        </div>
 
         <div>
           <h2>Stock Scanner</h2>
@@ -89,24 +161,19 @@ function Sidebar({ activePage, setActivePage }) {
       </nav>
 
       <div className="market-snapshot">
-
         <h3>Market Snapshot</h3>
 
-        <div className="market-row">
-          <span>NIFTY 50</span>
-          <span>+0.72%</span>
-        </div>
-
-        <div className="market-row">
-          <span>NIFTY BANK</span>
-          <span>+0.41%</span>
-        </div>
-
-        <div className="market-row">
-          <span>NIFTY MIDCAP</span>
-          <span>+1.06%</span>
-        </div>
-
+        {indices ? (
+          <>
+            <MarketSnapshotRow quote={indices.nifty_50} />
+            <MarketSnapshotRow quote={indices.nifty_bank} />
+            <MarketSnapshotRow quote={indices.nifty_midcap} />
+          </>
+        ) : (
+          <div className="market-snapshot-loading">
+            Connecting to market data…
+          </div>
+        )}
       </div>
 
     </aside>

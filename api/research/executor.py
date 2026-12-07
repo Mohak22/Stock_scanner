@@ -22,6 +22,10 @@ from api.research.universe import (
     apply_research_universe,
     load_research_universe_dataframe,
     validate_bhavcopy_session_coverage,
+    apply_nifty_50_universe,
+)
+from api.research.universe_resolver import (
+    resolve_classification_value,
 )
 from research.engine.cost_model import apply_transaction_costs
 from research.engine.random_baseline import build_random_baseline
@@ -49,6 +53,9 @@ ProgressCallback = Callable[[int, str], None]
 
 logger = logging.getLogger(__name__)
 
+class ResearchCancelled(RuntimeError):
+    """Raised when a research campaign is stopped by the user."""
+    
 # ============================================================
 # GRANULAR PROGRESS SYSTEM
 # ============================================================
@@ -77,10 +84,16 @@ class ProgressTracker:
     def __init__(
         self,
         callback: ProgressCallback | None = None,
+        cancel_check: Callable[[], bool] | None = None,
     ) -> None:
         self.callback = callback
+        self.cancel_check = cancel_check
         self._lock = threading.Lock()
         self._last_progress = 0
+    
+    def check_cancelled(self) -> None:
+        if self.cancel_check is not None and self.cancel_check():
+            raise ResearchCancelled("Campaign stopped by user.")
 
     def report(
         self,
@@ -141,7 +154,9 @@ class ProgressTracker:
         end = int(end)
 
         if end <= start:
-            return function()
+            result = function()
+            self.check_cancelled()
+            return result
 
         # The maximum progress while the real function is still
         # running. Keep a small safety margin so we never show
@@ -239,13 +254,17 @@ class ProgressTracker:
             )
 
         worker_thread.join()
-
+        
         # ----------------------------------------------------
         # REAL OPERATION FAILED
         # ----------------------------------------------------
-
+        
         if "error" in error_holder:
             raise error_holder["error"]
+        
+        # The expensive operation has safely finished.
+        # Honour a stop request before proceeding to the next stage.
+        self.check_cancelled()
 
         # ----------------------------------------------------
         # REAL OPERATION FINISHED
@@ -268,6 +287,7 @@ def execute_research(
     *,
     repository: ResearchDataRepository,
     progress_callback: ProgressCallback | None = None,
+    cancel_check: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """
     Execute the existing Research Cockpit research pipeline.
@@ -282,6 +302,7 @@ def execute_research(
 
     tracker = ProgressTracker(
         callback=progress_callback,
+        cancel_check=cancel_check,
     )
 
     # ----------------------------------------------------------
@@ -299,6 +320,8 @@ def execute_research(
 
     data_revision = repository.get_revision()
 
+    tracker.check_cancelled()
+
     tracker.report(
         2,
         "Starting research",
@@ -312,6 +335,8 @@ def execute_research(
             ref=data_revision,
         )
     )
+
+    tracker.check_cancelled()
 
     tracker.report(
         3,
@@ -330,6 +355,8 @@ def execute_research(
         progress: int,
         stage: str,
     ) -> None:
+        tracker.check_cancelled()
+    
         tracker.report(
             progress,
             stage,
@@ -783,6 +810,7 @@ def execute_research(
                 detail=str(exc),
             ) from exc
 
+
     elif request.universe.type in {
         "macro_sector",
         "sector",
@@ -791,68 +819,52 @@ def execute_research(
     }:
 
         try:
+            research_universe = load_research_universe_dataframe()
 
-            research_universe = (
-                load_research_universe_dataframe()
+            selected_value = resolve_classification_value(
+                dataframe=research_universe,
+                universe_type=request.universe.type,
+                requested_value=request.universe.value or "",
             )
 
-        except ValueError as exc:
+            selected_symbols = set(
+                research_universe.loc[
+                    research_universe[
+                        {
+                            "macro_sector": "MACRO_ECONOMIC_SECTOR",
+                            "sector": "SECTOR",
+                            "industry": "INDUSTRY",
+                            "basic_industry": "BASIC_INDUSTRY",
+                        }[request.universe.type]
+                    ]
+                    .astype(str)
+                    .str.strip()
+                    == selected_value,
+                    "SYMBOL",
+                ]
+            )
 
+            if not selected_symbols:
+                raise ValueError(
+                    f"No stocks are mapped to '{selected_value}'."
+                )
+
+            data = data[
+                data["SYMBOL"].isin(selected_symbols)
+            ].copy()
+
+        except ValueError as exc:
             raise HTTPException(
-                status_code=500,
+                status_code=400,
                 detail=str(exc),
             ) from exc
 
         except RuntimeError as exc:
-
             raise HTTPException(
                 status_code=502,
                 detail=str(exc),
             ) from exc
 
-        column_map = {
-            "macro_sector":
-                "MACRO_ECONOMIC_SECTOR",
-            "sector":
-                "SECTOR",
-            "industry":
-                "INDUSTRY",
-            "basic_industry":
-                "BASIC_INDUSTRY",
-        }
-
-        column = column_map[
-            request.universe.type
-        ]
-
-        selected_value = (
-            request.universe.value or ""
-        ).strip()
-
-        if not selected_value:
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "A value is required for "
-                    f"{request.universe.type}."
-                ),
-            )
-
-        selected_symbols = set(
-            research_universe.loc[
-                research_universe[column]
-                .astype(str)
-                .str.strip()
-                == selected_value,
-                "SYMBOL",
-            ]
-        )
-
-        data = data[
-            data["SYMBOL"].isin(
-                selected_symbols
-            )
-        ].copy()
 
     elif request.universe.type == "major_stocks":
 
@@ -878,6 +890,26 @@ def execute_research(
                 status_code=502,
                 detail=str(exc),
             ) from exc
+
+
+    elif request.universe.type == "nifty_50":
+
+        try:
+
+            data = apply_nifty_50_universe(data)
+
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=str(exc),
+            ) from exc
+
+        except RuntimeError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=str(exc),
+            ) from exc
+
             
     elif request.universe.type == "symbols":
 
@@ -1765,22 +1797,43 @@ def execute_research(
                 "run_timestamp":
                     run_timestamp,
             },
+
             "universe_membership_note": (
                 (
-                    "Point-in-time all-stocks universe is derived from symbol/date "
-                    "records in the archived historical NSE bhavcopy files. "
-                    "Today's research_universe.csv is not used to filter these "
-                    "historical rows. Validity depends on completeness of the "
-                    "archived bhavcopy files and their historical symbol coverage."
+                    "Point-in-time all-stocks universe is derived from "
+                    "symbol/date records in the archived historical NSE "
+                    "bhavcopy files. Today's research_universe.csv is not "
+                    "used to filter these historical rows. Validity depends "
+                    "on completeness of the archived bhavcopy files and "
+                    "their historical symbol coverage."
                 )
                 if membership_basis == "point_in_time"
                 else
                 (
-                    "research_universe.csv is a current-universe snapshot; "
-                    "it is not point-in-time historical membership. Results may "
-                    "be affected by survivorship bias."
+                    "Nifty 50 research uses the current Nifty 50 constituent "
+                    "snapshot to filter historical stock data. It does not "
+                    "reconstruct historical index membership. Historical "
+                    "results may therefore contain survivorship bias."
+                    if request.universe.type == "nifty_50"
+                    else
+                    (
+                        "Nifty 500 research uses the current Nifty 500 "
+                        "constituent snapshot to filter historical stock "
+                        "data. It does not reconstruct historical index "
+                        "membership. Historical results may therefore "
+                        "contain survivorship bias."
+                        if request.universe.type == "major_stocks"
+                        else
+                        (
+                            "research_universe.csv is a current-universe "
+                            "snapshot; it is not point-in-time historical "
+                            "membership. Results may be affected by "
+                            "survivorship bias."
+                        )
+                    )
                 )
             ),
+
             "market_benchmark": {
                 "name": "NIFTY 50",
                 "file": "nifty_50.parquet",
