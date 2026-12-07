@@ -152,14 +152,110 @@ function MarkdownMessage({ content }) {
   )
 }
 
+
+function AIResearchMark() {
+  return (
+    <svg
+      viewBox="0 0 64 64"
+      width="100%"
+      height="100%"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      {/* Circuit connections */}
+      <g
+        stroke="currentColor"
+        strokeWidth="2.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M39 15V10L46 3" />
+        <path d="M45 20L53 12V7" />
+        <path d="M48 27H57L61 23" />
+        <path d="M47 34H59" />
+      </g>
+
+      {/* Circuit endpoints */}
+      <g fill="currentColor">
+        <circle cx="46" cy="3" r="2.5" />
+        <circle cx="53" cy="7" r="2.5" />
+        <circle cx="61" cy="23" r="2.5" />
+        <circle cx="59" cy="34" r="2.5" />
+      </g>
+
+      {/* Outer speech / research loop */}
+      <path
+        d="M42 13C36 9 29 8 22 10C10 13 3 24 4 36C5 48 14 56 27 57V63L39 54C51 51 58 41 58 30"
+        stroke="currentColor"
+        strokeWidth="4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+
+      {/* Robot antenna */}
+      <path
+        d="M30 16V21"
+        stroke="currentColor"
+        strokeWidth="2.8"
+        strokeLinecap="round"
+      />
+      <circle cx="30" cy="13" r="3" fill="currentColor" />
+
+      {/* Friendly robot head */}
+      <rect
+        x="15"
+        y="21"
+        width="31"
+        height="27"
+        rx="10"
+        fill="currentColor"
+      />
+
+      {/* Robot face */}
+      <rect
+        x="18"
+        y="25"
+        width="25"
+        height="19"
+        rx="7"
+        fill="#100719"
+      />
+
+      {/* Eyes */}
+      <circle cx="25" cy="33" r="2.6" fill="#FFFFFF" />
+      <circle cx="36" cy="33" r="2.6" fill="#FFFFFF" />
+
+      {/* Friendly smile */}
+      <path
+        d="M26 38C29 41 33 41 36 38"
+        stroke="#FFFFFF"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+
+      {/* Side details */}
+      <path
+        d="M12 29V38M49 29V38"
+        stroke="currentColor"
+        strokeWidth="2.5"
+        strokeLinecap="round"
+      />
+    </svg>
+  )
+}
+
+
 function ProposalCard({
   message,
   busy,
   runStatuses,
   sessionId,
   onRefreshMessages,
+  isLatestCampaignProposal,
   onApprove,
   onReject,
+  onStopCampaign,
   onRefresh
 }) {
   const metadata = message.metadata || {}
@@ -186,17 +282,92 @@ function ProposalCard({
     shouldTrackRun
   )
 
-const campaignProgress = useAutoCampaignProgress(
-  API_BASE_URL,
-  sessionId,
-  campaignId,
-  Boolean(
-    sessionId &&
-    campaignId &&
-    campaignMode === 'auto' &&
-    approvalState === 'approved'
+  const campaignProgress = useAutoCampaignProgress(
+    API_BASE_URL,
+    sessionId,
+    campaignId,
+    Boolean(
+      sessionId &&
+      campaignId &&
+      campaignMode === 'auto' &&
+      approvalState === 'approved' &&
+      isLatestCampaignProposal
+    )
   )
-)
+
+  const campaignStatus =
+    persisted?.campaign?.status ||
+    campaignProgress.status
+
+  const terminalCampaignStates = [
+    'completed',
+    'failed',
+    'stopped',
+  ]
+
+  const canStopCampaign =
+    Boolean(campaignId) &&
+    !terminalCampaignStates.includes(campaignStatus) &&
+    approvalState !== 'rejected'
+
+  useEffect(() => {
+    const terminalCampaignStates = [
+      'completed',
+      'failed',
+      'stopped',
+      'paused',
+    ]
+
+    if (
+      campaignMode !== 'auto' ||
+      !campaignId ||
+      !isLatestCampaignProposal ||
+      approvalState !== 'approved' ||
+      terminalCampaignStates.includes(campaignProgress.status)
+    ) {
+      return undefined
+    }
+
+    let cancelled = false
+    let timeoutId
+
+    const refreshConversation = async () => {
+      try {
+        await onRefreshMessages(sessionId)
+      } catch (error) {
+        console.error(
+          'Could not refresh campaign conversation:',
+          error
+        )
+      }
+
+      if (!cancelled) {
+        timeoutId = window.setTimeout(
+          refreshConversation,
+          3000
+        )
+      }
+    }
+
+    timeoutId = window.setTimeout(
+      refreshConversation,
+      3000
+    )
+
+    return () => {
+      cancelled = true
+      window.clearTimeout(timeoutId)
+    }
+  }, [
+    campaignMode,
+    campaignId,
+    isLatestCampaignProposal,
+    approvalState,
+    campaignProgress.status,
+    sessionId,
+    onRefreshMessages,
+  ])
+
   const [acknowledgeDevelopmentOnly, setAcknowledgeDevelopmentOnly] =
     useState(false)
 
@@ -319,6 +490,29 @@ const campaignProgress = useAutoCampaignProgress(
     try {
       await onReject({ ledgerId })
       setActionStatus('Proposal rejected.')
+    } catch (error) {
+      setActionError(error.message)
+    }
+  }
+
+  async function handleStopCampaign() {
+    const confirmed = window.confirm(
+      'Stop this research campaign? Any currently running research operation will finish safely before execution stops.'
+    )
+
+    if (!confirmed) return
+
+    setActionError('')
+    setActionStatus('')
+
+    try {
+      await onStopCampaign({ campaignId })
+
+      setActionStatus(
+        'Campaign stop requested. The current operation will finish safely.'
+      )
+
+      await onRefresh(runId)
     } catch (error) {
       setActionError(error.message)
     }
@@ -517,6 +711,17 @@ const campaignProgress = useAutoCampaignProgress(
               Reject
             </button>
           </>
+        )}
+
+        {canStopCampaign && (
+          <button
+            type="button"
+            className="ai-proposal-reject"
+            onClick={handleStopCampaign}
+            disabled={busy}
+          >
+            Stop campaign
+          </button>
         )}
 
         <button
@@ -913,6 +1118,27 @@ export default function AIResearchAssistant() {
     }
   }
 
+  async function handleStopCampaign({ campaignId }) {
+    if (!activeSessionId || !campaignId) {
+      throw new Error('Campaign or session ID is missing.')
+    }
+
+    setActionBusy(true)
+
+    try {
+      await api(
+        `/ai-research/sessions/${activeSessionId}/campaigns/${campaignId}/stop`,
+        {
+          method: 'POST',
+        }
+      )
+
+      await loadMessages(activeSessionId)
+    } finally {
+      setActionBusy(false)
+    }
+  }
+
   async function refreshRunStatus(runId) {
     if (!activeSessionId || !runId) return
 
@@ -942,6 +1168,16 @@ export default function AIResearchAssistant() {
     setRunStatuses({})
     setActiveSessionId(sessionId)
   }
+
+  const latestAutoCampaignMessage = [...messages]
+    .reverse()
+    .find(
+      (message) =>
+        message.role === 'assistant' &&
+        message.metadata?.workflow_status === 'proposal_saved' &&
+        message.metadata?.campaign_mode === 'auto' &&
+        message.metadata?.campaign_id
+    )
 
   return (
     <section className="ai-chat-page">
@@ -1080,7 +1316,9 @@ export default function AIResearchAssistant() {
       <aside className="ai-chat-sidebar">
         <div className="ai-chat-sidebar-top">
           <div className="ai-chat-brand">
-            <span className="ai-chat-brand-icon">⌁</span>
+            <span className="ai-chat-brand-icon">
+              <AIResearchMark />
+            </span>
             <div>
               <strong>Research AI</strong>
               <small>Stock Scanner</small>
@@ -1185,12 +1423,16 @@ export default function AIResearchAssistant() {
         <div className="ai-chat-conversation" ref={conversationRef}>
           {initializing ? (
             <div className="ai-chat-welcome">
-              <div className="ai-chat-welcome-icon">⌁</div>
+              <div className="ai-chat-welcome-icon">
+                <AIResearchMark />
+              </div>
               <h2>Preparing your research workspace</h2>
             </div>
           ) : messages.length === 0 ? (
             <div className="ai-chat-welcome">
-              <div className="ai-chat-welcome-icon">⌁</div>
+              <div className="ai-chat-welcome-icon">
+                <AIResearchMark />
+              </div>
 
               <span className="ai-chat-eyebrow">
                 YOUR RESEARCH COMPANION
@@ -1256,8 +1498,13 @@ export default function AIResearchAssistant() {
                             busy={actionBusy}
                             runStatuses={runStatuses}
                             sessionId={activeSessionId}
+                            onRefreshMessages={loadMessages}
+                            isLatestCampaignProposal={
+                              message.id === latestAutoCampaignMessage?.id
+                            }
                             onApprove={handleApprove}
                             onReject={handleReject}
+                            onStopCampaign={handleStopCampaign}
                             onRefresh={refreshRunStatus}
                           />
 

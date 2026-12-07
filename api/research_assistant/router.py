@@ -61,7 +61,10 @@ from api.research_assistant.conversation import (
 
 from api.data.github_data import ResearchDataRepository
 
-from api.research.executor import execute_research
+from api.research.executor import (
+    execute_research,
+    ResearchCancelled,
+)
 
 from api.research.experiment_api import (
     SaveExperimentRequest,
@@ -340,7 +343,7 @@ def rename_session(
                 "updated_at": _now(),
             })
             .eq("id", str(session_id))
-            .eq("status", "active")
+            .in_("status", ["active", "archived"])
             .select("*")
             .execute()
         )
@@ -1253,6 +1256,21 @@ def _process_campaign_after_completion(
             )
 
 
+def _campaign_stop_requested(
+    db,
+    campaign_id: str | None,
+) -> bool:
+    if not campaign_id:
+        return False
+
+    campaign = get_campaign(
+        db,
+        campaign_id,
+    )
+
+    return campaign.get("status") == "stopped"
+
+
 # ============================================================
 # APPROVED RESEARCH EXECUTION
 # ============================================================
@@ -1375,6 +1393,10 @@ def _execute_approved_research(
             research_request,
             repository=ResearchDataRepository(),
             progress_callback=update_run_progress,
+            cancel_check=lambda: _campaign_stop_requested(
+                db,
+                campaign_id,
+            ),
         )
 
         result["research_config"]["research_question"] = (
@@ -1395,6 +1417,11 @@ def _execute_approved_research(
             "saving_experiment_to_github",
         )
 
+        # Do not persist a new canonical experiment if the campaign
+        # was stopped after research execution finished.
+        if _campaign_stop_requested(db, campaign_id):
+            raise ResearchCancelled("Campaign stopped by user.")
+    
         # Existing canonical experiment persistence.
         saved = save_experiment(
             SaveExperimentRequest(
@@ -1534,6 +1561,48 @@ def _execute_approved_research(
                     campaign_id,
                 )
 
+            except ResearchCancelled as exc:
+                logger.info(
+                    "Approved research run cancelled by user: %s",
+                    run_id,
+                )
+            
+                try:
+                    db.table("agent_runs").update({
+                        "status": "cancelled",
+                        "current_step": "cancelled_by_user",
+                        "error_message": str(exc),
+                        "completed_at": _now(),
+                        "updated_at": _now(),
+                    }).eq(
+                        "id",
+                        run_id,
+                    ).execute()
+            
+                    db.table("research_ledger").update({
+                        "status": "cancelled",
+                        "decision": {
+                            "execution_status": "cancelled",
+                            "reason": "Campaign stopped by user.",
+                        },
+                        "updated_at": _now(),
+                    }).eq(
+                        "id",
+                        ledger_id,
+                    ).execute()
+            
+                except Exception:
+                    logger.exception(
+                        "Could not persist research cancellation."
+                    )
+            
+                finally:
+                    job_store.update(
+                        run_id,
+                        status=JobStatus.CANCELLED,
+                        stage="Research cancelled by user",
+                        error=str(exc),
+                    )
     except Exception as exc:
         logger.exception(
             "Approved research execution failed: %s",
@@ -1883,6 +1952,106 @@ async def stream_auto_campaign_progress(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+# ============================================================
+# STOP RESEARCH CAMPAIGN
+# ============================================================
+
+@router.post(
+    "/sessions/{session_id}/campaigns/{campaign_id}/stop"
+)
+def stop_research_campaign(
+    session_id: UUID,
+    campaign_id: UUID,
+) -> dict:
+
+    _get_session(session_id)
+
+    db = _db()
+
+    try:
+        campaign = get_campaign(
+            db,
+            campaign_id,
+        )
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail="Research campaign not found.",
+        ) from exc
+
+    if str(campaign.get("session_id")) != str(session_id):
+        raise HTTPException(
+            status_code=404,
+            detail="Research campaign not found.",
+        )
+
+    current_status = campaign.get("status")
+
+    # Idempotent response for an already stopped campaign.
+    if current_status == "stopped":
+        return {
+            "success": True,
+            "status": "stopped",
+            "message": "Campaign is already stopped.",
+            "execution_in_progress": False,
+        }
+
+    if current_status in {"completed", "failed"}:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Campaign is already {current_status}.",
+        )
+
+    try:
+        update_campaign(
+            db,
+            campaign_id,
+            expected_status=current_status,
+            values={
+                "status": "stopped",
+                "next_action": "none",
+                "stop_reason": "Stopped by user.",
+            },
+        )
+
+    except RuntimeError as exc:
+        # Another worker may have changed the campaign concurrently.
+        latest = get_campaign(
+            db,
+            campaign_id,
+        )
+
+        if latest.get("status") == "stopped":
+            return {
+                "success": True,
+                "status": "stopped",
+                "message": "Campaign is already stopped.",
+                "execution_in_progress": False,
+            }
+
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Campaign state changed while stopping it. "
+                "Refresh the campaign and try again."
+            ),
+        ) from exc
+
+    execution_in_progress = current_status == "running"
+
+    return {
+        "success": True,
+        "status": "stopped",
+        "execution_in_progress": execution_in_progress,
+        "message": (
+            "Stop requested. The current research operation "
+            "will finish safely before execution stops."
+            if execution_in_progress
+            else "Campaign stopped."
+        ),
+    }
 
 
 # ============================================================

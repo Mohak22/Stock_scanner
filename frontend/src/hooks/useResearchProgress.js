@@ -52,7 +52,8 @@ export function useAgentRunProgress(
 
         if (
           job.status === 'COMPLETED' ||
-          job.status === 'FAILED'
+          job.status === 'FAILED' ||
+          job.status === 'CANCELLED'
         ) {
           source.close()
         }
@@ -91,7 +92,8 @@ export function useAgentRunProgress(
       setProgress((previous) => {
         if (
           previous.status === 'COMPLETED' ||
-          previous.status === 'FAILED'
+          previous.status === 'FAILED' ||
+          previous.status === 'CANCELLED'
         ) {
           return previous
         }

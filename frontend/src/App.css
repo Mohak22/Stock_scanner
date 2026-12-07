@@ -49,8 +49,13 @@ body {
 }
 
 .brand-icon {
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
   color: #00d9ff;
-  font-size: 28px;
 }
 
 .brand h2 {
@@ -132,10 +137,6 @@ body {
   font-size: 11px;
 }
 
-.market-row span:last-child {
-  color: #00e69a;
-}
-
 /* MAIN AREA */
 
 /* WORKSPACE */
@@ -183,22 +184,43 @@ body {
   display: flex;
   align-items: center;
   gap: 7px;
-
   font-size: 10px;
   letter-spacing: 0.8px;
+  font-weight: 700;
+}
 
+.market-status.green {
   color: #00e69a;
+}
+
+.market-status.red {
+  color: #ff647c;
+}
+
+.market-status.yellow {
+  color: #f4c95d;
 }
 
 .status-dot {
   width: 7px;
   height: 7px;
-
   border-radius: 50%;
+  flex-shrink: 0;
+}
 
+.market-status.green .status-dot {
   background: #00e69a;
-
   box-shadow: 0 0 8px rgba(0, 230, 154, 0.8);
+}
+
+.market-status.red .status-dot {
+  background: #ff647c;
+  box-shadow: 0 0 8px rgba(255, 100, 124, 0.7);
+}
+
+.market-status.yellow .status-dot {
+  background: #f4c95d;
+  box-shadow: 0 0 8px rgba(244, 201, 93, 0.7);
 }
 
 /* TOP BAR RIGHT */
@@ -228,7 +250,47 @@ body {
 }
 
 .topbar-market small {
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.topbar-market small.positive,
+.market-row .positive {
   color: #00e69a;
+}
+
+.topbar-market small.negative,
+.market-row .negative {
+  color: #ff647c;
+}
+
+.topbar-market small.neutral,
+.market-row .neutral {
+  color: #8caebe;
+}
+
+.topbar-market small.unavailable,
+.market-row .unavailable {
+  color: #f4c95d;
+}
+
+.topbar-market-source {
+  color: #607b8e;
+  font-size: 9px;
+  white-space: nowrap;
+}
+
+.market-row .positive,
+.market-row .negative,
+.market-row .neutral,
+.market-row .unavailable {
+  font-weight: 700;
+}
+
+.market-snapshot-loading {
+  padding: 6px 0;
+  color: #607b8e;
+  font-size: 10px;
 }
 
 /* THEME BUTTON */
@@ -3555,4 +3617,602 @@ body {
     height: 16px;
     align-self: center;
   }
+}
+
+
+/* ============================================================
+   STOCK SCANNER — ELECTRIC PURPLE THEME SYSTEM
+   Controlled by html[data-theme="dark" | "light"].
+   ============================================================ */
+
+:root {
+  --ss-purple: #b026ff;
+  --ss-purple-bright: #d946ff;
+  --ss-purple-soft: rgba(176, 38, 255, .16);
+  --ss-positive: #00e69a;
+  --ss-negative: #ff647c;
+  --ss-warning: #f4c95d;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ss-bg: #030108;
+  --ss-sidebar: #08040f;
+  --ss-workspace: #05020b;
+  --ss-panel: #100b19;
+  --ss-panel-raised: #171020;
+  --ss-border: #39204d;
+  --ss-text: #fbf7ff;
+  --ss-subtext: #b7a9c8;
+  --ss-muted: #887795;
+  --ss-glow: 0 0 9px rgba(176,38,255,.75), 0 0 24px rgba(176,38,255,.35);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --ss-bg: #f8f7fc;
+  --ss-sidebar: #ffffff;
+  --ss-workspace: #f8f7fc;
+  --ss-panel: #ffffff;
+  --ss-panel-raised: #f2ebfb;
+  --ss-border: #e3d8f1;
+  --ss-text: #21152e;
+  --ss-subtext: #514765;
+  --ss-muted: #777087;
+  --ss-glow: 0 4px 18px rgba(105,35,180,.12);
+}
+
+html, body, #root { min-height: 100%; }
+body {
+  background: var(--ss-bg) !important;
+  color: var(--ss-text) !important;
+}
+.app {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: var(--ss-bg) !important;
+  color: var(--ss-text) !important;
+}
+.app > * { position: relative; z-index: 1; }
+.sidebar {
+  background: var(--ss-sidebar) !important;
+  border-right: 1px solid var(--ss-border) !important;
+}
+.workspace, .main-content {
+  background: var(--ss-workspace) !important;
+  color: var(--ss-text) !important;
+}
+.topbar {
+  background: var(--ss-sidebar) !important;
+  border-bottom: 1px solid var(--ss-border) !important;
+}
+.brand h2, .main-content h1, .main-content h2, .main-content h3,
+.main-content h4, .user-profile strong, .topbar-market strong {
+  color: var(--ss-text) !important;
+}
+.brand-icon, .section-kicker, .preview-operator,
+.strategy-lifecycle-step span, .comparison-label, .table-horizon,
+.horizon-label {
+  color: var(--ss-purple) !important;
+}
+.menu-item { color: var(--ss-subtext) !important; }
+.menu-item:hover {
+  color: var(--ss-text) !important;
+  background: var(--ss-purple-soft) !important;
+}
+.menu-item.active {
+  color: #fff !important;
+  background: linear-gradient(105deg, #7600d9, #b026ff 72%, #d946ff) !important;
+  border-color: var(--ss-purple-bright) !important;
+  box-shadow: var(--ss-glow) !important;
+}
+.theme-button {
+  border: 1px solid var(--ss-purple) !important;
+  background: var(--ss-panel-raised) !important;
+  color: var(--ss-purple) !important;
+  box-shadow: var(--ss-glow);
+  font-size: 18px !important;
+}
+.theme-button:hover {
+  color: var(--ss-purple-bright) !important;
+  border-color: var(--ss-purple-bright) !important;
+}
+.user-avatar {
+  background: linear-gradient(135deg, #7600d9, #d946ff) !important;
+  border-color: var(--ss-purple-bright) !important;
+  color: #fff !important;
+  box-shadow: 0 0 15px rgba(176,38,255,.32);
+}
+.config-card, .conditions-section, .condition-card, .result-card,
+.performance-card, .warnings-card, .result-section, .analysis-section,
+.experiment-comparison, .research-comparison-workspace,
+.research-comparison-experiment, .research-comparison-panel,
+.comparison-horizon-card, .strategy-card, .strategy-detail-meta > div,
+.strategy-detail-description, .strategy-detail-section,
+.strategy-definition-card > div, .strategy-lifecycle-step,
+.run-section, .horizons-section, .raw-result, .performance-table-wrapper {
+  background-color: var(--ss-panel) !important;
+  border-color: var(--ss-border) !important;
+  color: var(--ss-text) !important;
+}
+.config-card select, .config-card input, .rule-controls select,
+.rule-controls input, .performance-card pre, .raw-result pre,
+.comparison-section pre, .comparison-config-item, .comparison-metric-card {
+  background: var(--ss-bg) !important;
+  border-color: var(--ss-border) !important;
+  color: var(--ss-text) !important;
+}
+.secondary-button, .horizon-button, .strategy-open-button {
+  background: var(--ss-panel-raised) !important;
+  border-color: var(--ss-border) !important;
+  color: var(--ss-subtext) !important;
+}
+.secondary-button:hover, .horizon-button:hover, .horizon-button.selected,
+.strategy-open-button:hover {
+  border-color: var(--ss-purple) !important;
+  color: var(--ss-purple) !important;
+  box-shadow: var(--ss-glow);
+}
+.run-button {
+  background: linear-gradient(105deg, #7900d9, #b026ff 70%, #df4cff) !important;
+  color: #fff !important;
+  box-shadow: 0 0 12px rgba(176,38,255,.65), 0 0 28px rgba(176,38,255,.28) !important;
+}
+.run-button:hover { filter: brightness(1.15); }
+.performance-table th, .comparison-table th {
+  background: var(--ss-panel-raised) !important;
+  color: var(--ss-text) !important;
+}
+.performance-table td, .comparison-table td { color: var(--ss-subtext) !important; }
+.market-status.green, .positive, .positive-value { color: var(--ss-positive) !important; }
+.market-status.red, .negative, .negative-value { color: var(--ss-negative) !important; }
+.market-status.yellow, .unavailable { color: var(--ss-warning) !important; }
+
+/* Animated electric-current ribbons. */
+.app::before, .app::after {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  pointer-events: none;
+  width: min(58vw, 780px);
+  height: 145px;
+  opacity: 0;
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+}
+.app::before {
+  top: 0;
+  right: -6%;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 900 160'%3E%3Cpath d='M0 100 C130 10 220 155 360 75 S600 5 720 75 S830 130 900 45' fill='none' stroke='%23B026FF' stroke-width='3'/%3E%3Cpath d='M0 105 C130 15 220 160 360 80 S600 10 720 80 S830 135 900 50' fill='none' stroke='%23D946FF' stroke-width='10' opacity='.55'/%3E%3Cpath d='M0 105 C130 15 220 160 360 80 S600 10 720 80 S830 135 900 50' fill='none' stroke='%23FFFFFF' stroke-width='1.5' opacity='.9'/%3E%3C/svg%3E");
+  animation: ss-electric-drift 13s ease-in-out infinite alternate;
+}
+.app::after {
+  bottom: -15px;
+  left: -8%;
+  transform: scaleX(-1);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 900 160'%3E%3Cpath d='M0 100 C130 10 220 155 360 75 S600 5 720 75 S830 130 900 45' fill='none' stroke='%23B026FF' stroke-width='3'/%3E%3Cpath d='M0 105 C130 15 220 160 360 80 S600 10 720 80 S830 135 900 50' fill='none' stroke='%23D946FF' stroke-width='10' opacity='.55'/%3E%3Cpath d='M0 105 C130 15 220 160 360 80 S600 10 720 80 S830 135 900 50' fill='none' stroke='%23FFFFFF' stroke-width='1.5' opacity='.9'/%3E%3C/svg%3E");
+  animation: ss-electric-drift 16s ease-in-out infinite alternate-reverse;
+}
+:root[data-theme="dark"] .app::before,
+:root[data-theme="dark"] .app::after { opacity: .88; }
+:root[data-theme="light"] .app::before,
+:root[data-theme="light"] .app::after { opacity: .18; }
+@keyframes ss-electric-drift {
+  from { transform: translate3d(-2%, 0, 0) scaleY(.92); }
+  to { transform: translate3d(2%, 8px, 0) scaleY(1.08); }
+}
+:root[data-theme="dark"] .app::before,
+:root[data-theme="dark"] .app::after {
+  filter: drop-shadow(0 0 8px #b026ff) drop-shadow(0 0 22px rgba(217,70,255,.65));
+}
+:root[data-theme="light"] .app::before,
+:root[data-theme="light"] .app::after {
+  filter: drop-shadow(0 0 8px rgba(176,38,255,.18));
+}
+button:focus-visible, input:focus-visible, select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--ss-purple-bright) !important;
+  outline-offset: 2px;
+}
+
+
+/* ============================================================
+   STOCK SCANNER — RESEARCH COCKPIT PURPLE POLISH
+   Visual-only overrides. Existing layout and functionality
+   remain unchanged.
+============================================================ */
+
+/* ---------- RESEARCH WORKSPACE ---------- */
+
+.main-content {
+  position: relative;
+  isolation: isolate;
+  background: var(--ss-workspace) !important;
+}
+
+.main-content > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* Existing app-level ribbons are moved into the workspace
+   so they remain visible without covering the sidebar. */
+
+.app::before,
+.app::after {
+  display: none;
+}
+
+/* ---------- DECORATIVE PURPLE WAVES ---------- */
+
+.main-content::before,
+.main-content::after {
+  content: "";
+  position: fixed;
+  z-index: 0;
+  pointer-events: none;
+
+  width: min(58vw, 780px);
+  height: 145px;
+
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 900 160'%3E%3Cpath d='M0 100 C130 10 220 155 360 75 S600 5 720 75 S830 130 900 45' fill='none' stroke='%23B026FF' stroke-width='3'/%3E%3Cpath d='M0 105 C130 15 220 160 360 80 S600 10 720 80 S830 135 900 50' fill='none' stroke='%23D946FF' stroke-width='10' opacity='.55'/%3E%3Cpath d='M0 105 C130 15 220 160 360 80 S600 10 720 80 S830 135 900 50' fill='none' stroke='%23FFFFFF' stroke-width='1.5' opacity='.9'/%3E%3C/svg%3E");
+}
+
+.main-content::before {
+  top: 72px;
+  right: -6%;
+  animation: ss-cockpit-wave 13s ease-in-out infinite alternate;
+}
+
+.main-content::after {
+  bottom: -15px;
+  left: 230px;
+  transform: scaleX(-1);
+  animation: ss-cockpit-wave-reverse 16s ease-in-out infinite alternate;
+}
+
+:root[data-theme="dark"] .main-content::before,
+:root[data-theme="dark"] .main-content::after {
+  opacity: 0.72;
+  filter:
+    drop-shadow(0 0 8px #b026ff)
+    drop-shadow(0 0 22px rgba(217, 70, 255, 0.55));
+}
+
+:root[data-theme="light"] .main-content::before,
+:root[data-theme="light"] .main-content::after {
+  opacity: 0.14;
+  filter: drop-shadow(0 0 8px rgba(176, 38, 255, 0.2));
+}
+
+@keyframes ss-cockpit-wave {
+  from {
+    transform: translate3d(-1%, 0, 0) scaleY(0.94);
+  }
+  to {
+    transform: translate3d(1%, 7px, 0) scaleY(1.05);
+  }
+}
+
+@keyframes ss-cockpit-wave-reverse {
+  from {
+    transform: translate3d(1%, 0, 0) scaleX(-1) scaleY(0.94);
+  }
+  to {
+    transform: translate3d(-1%, 7px, 0) scaleX(-1) scaleY(1.05);
+  }
+}
+
+/* ---------- RESEARCH HEADER ---------- */
+
+.section-kicker {
+  color: var(--ss-purple-bright) !important;
+}
+
+.section-header h2 {
+  color: var(--ss-text) !important;
+}
+
+.section-header p {
+  color: var(--ss-muted) !important;
+}
+
+.backend-status {
+  color: var(--ss-purple-bright) !important;
+}
+
+/* ---------- RESEARCH CARDS ---------- */
+
+.config-card,
+.conditions-section,
+.condition-card,
+.run-section,
+.horizons-section,
+.result-section,
+.analysis-section,
+.result-card,
+.performance-card,
+.warnings-card,
+.raw-result {
+  background: var(--ss-panel) !important;
+  border-color: var(--ss-border) !important;
+  color: var(--ss-text) !important;
+  box-shadow: none;
+}
+
+.condition-card {
+  background: var(--ss-panel-raised) !important;
+}
+
+.config-card h3,
+.conditions-header label,
+.condition-card-header,
+.run-section strong,
+.horizons-section label,
+.analysis-header h3,
+.analysis-panel-top h4,
+.section-heading h3 {
+  color: var(--ss-text) !important;
+}
+
+.config-card p,
+.field-help,
+.conditions-header span,
+.condition-description,
+.section-meta,
+.analysis-header p {
+  color: var(--ss-muted) !important;
+}
+
+/* ---------- INPUTS AND DROPDOWNS ---------- */
+
+.config-card select,
+.config-card input,
+.rule-controls select,
+.rule-controls input,
+.experiment-search input,
+.experiment-filters select {
+  background: var(--ss-bg) !important;
+  border-color: var(--ss-border) !important;
+  color: var(--ss-text) !important;
+}
+
+.config-card select:focus,
+.config-card input:focus,
+.rule-controls select:focus,
+.rule-controls input:focus {
+  border-color: var(--ss-purple-bright) !important;
+  box-shadow: 0 0 0 2px rgba(176, 38, 255, 0.12);
+}
+
+.config-card select option,
+.rule-controls select option {
+  background: var(--ss-panel);
+  color: var(--ss-text);
+}
+
+/* ---------- CONDITION BUILDER ---------- */
+
+.condition-number {
+  color: var(--ss-purple-bright) !important;
+}
+
+.rule-label,
+.preview-label {
+  color: var(--ss-muted) !important;
+}
+
+.preview-expression,
+.preview-expression strong {
+  color: var(--ss-text) !important;
+}
+
+.preview-operator {
+  color: var(--ss-purple-bright) !important;
+}
+
+.condition-preview {
+  border-color: var(--ss-border) !important;
+}
+
+.condition-logic span {
+  background: var(--ss-border) !important;
+}
+
+.condition-logic strong {
+  color: var(--ss-muted) !important;
+}
+
+.remove-condition {
+  border-color: var(--ss-border) !important;
+  color: var(--ss-muted) !important;
+}
+
+/* ---------- BUTTONS ---------- */
+
+.secondary-button,
+.horizon-button {
+  background: var(--ss-panel-raised) !important;
+  border-color: var(--ss-border) !important;
+  color: var(--ss-subtext) !important;
+}
+
+.secondary-button:hover,
+.horizon-button:hover,
+.horizon-button.selected {
+  border-color: var(--ss-purple-bright) !important;
+  color: var(--ss-purple-bright) !important;
+  box-shadow: var(--ss-glow);
+}
+
+.run-button {
+  background: linear-gradient(
+    105deg,
+    #7900d9,
+    #b026ff 70%,
+    #d946ff
+  ) !important;
+
+  color: #ffffff !important;
+
+  border: 1px solid var(--ss-purple-bright) !important;
+
+  box-shadow:
+    0 0 12px rgba(176, 38, 255, 0.55),
+    0 0 25px rgba(176, 38, 255, 0.22) !important;
+}
+
+.run-button:hover {
+  filter: brightness(1.15);
+}
+
+/* ---------- EVALUATION HORIZONS ---------- */
+
+.horizon-button {
+  transition: all 0.2s ease;
+}
+
+.horizon-button.selected {
+  background: var(--ss-purple-soft) !important;
+  border-color: var(--ss-purple-bright) !important;
+  color: var(--ss-purple-bright) !important;
+  box-shadow: var(--ss-glow);
+}
+
+/* ---------- RESULTS AND ANALYSIS ---------- */
+
+.result-card strong,
+.horizon-label,
+.table-horizon {
+  color: var(--ss-purple-bright) !important;
+}
+
+.result-card span,
+.performance-metrics span,
+.observation-count {
+  color: var(--ss-muted) !important;
+}
+
+.performance-table th,
+.stock-analysis-table th {
+  background: var(--ss-panel-raised) !important;
+  color: var(--ss-text) !important;
+}
+
+.performance-table td,
+.stock-analysis-table td {
+  color: var(--ss-subtext) !important;
+  border-color: var(--ss-border) !important;
+}
+
+.performance-table tbody tr:hover,
+.stock-analysis-table tbody tr:hover {
+  background: var(--ss-purple-soft) !important;
+}
+
+.analysis-section {
+  background: var(--ss-panel) !important;
+  border-color: var(--ss-border) !important;
+  box-shadow: var(--ss-glow);
+}
+
+.analysis-tab {
+  border-color: var(--ss-border) !important;
+}
+
+.analysis-tab.active {
+  border-color: var(--ss-purple) !important;
+  background: var(--ss-purple-soft) !important;
+  color: var(--ss-purple-bright) !important;
+}
+
+/* ---------- PROGRESS AND STATUS ---------- */
+
+.execution-status,
+.execution-stage-window {
+  background: var(--ss-panel) !important;
+  border-color: var(--ss-border) !important;
+}
+
+.execution-progress-track {
+  background: var(--ss-panel-raised) !important;
+}
+
+.execution-progress-bar {
+  background: linear-gradient(
+    90deg,
+    #7900d9,
+    #b026ff,
+    #d946ff
+  ) !important;
+  box-shadow: 0 0 12px rgba(176, 38, 255, 0.4);
+}
+
+.execution-status-title,
+.execution-stage-name {
+  color: var(--ss-text) !important;
+}
+
+/* Keep market and result semantics intact. */
+.market-status.green,
+.positive,
+.positive-value {
+  color: var(--ss-positive) !important;
+}
+
+.market-status.red,
+.negative,
+.negative-value {
+  color: var(--ss-negative) !important;
+}
+
+.market-status.yellow,
+.unavailable {
+  color: var(--ss-warning) !important;
+}
+
+/* ---------- MOBILE SAFETY ---------- */
+
+@media (max-width: 700px) {
+  .main-content::before,
+  .main-content::after {
+    width: 85vw;
+    height: 100px;
+  }
+
+  .main-content::after {
+    left: 0;
+  }
+}
+
+
+/* Remove decorative electric waves throughout the application. */
+.app::before,
+.app::after,
+.main-content::before,
+.main-content::after {
+  content: none !important;
+  display: none !important;
+  animation: none !important;
+  background: none !important;
+  filter: none !important;
+}
+
+
+/* Product identity: Stock Scanner research-chart logo */
+.brand-icon {
+  color: var(--ss-purple-bright) !important;
+  border: 1px solid var(--ss-purple) !important;
+  border-radius: 10px;
+  background: var(--ss-purple-soft) !important;
+  box-shadow: var(--ss-glow) !important;
+}
+
+.brand-icon svg {
+  width: 26px;
+  height: 26px;
 }
