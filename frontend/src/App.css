@@ -3815,3 +3815,404 @@ textarea:focus-visible {
   outline: 2px solid var(--ss-purple-bright) !important;
   outline-offset: 2px;
 }
+
+
+/* ============================================================
+   STOCK SCANNER — RESEARCH COCKPIT PURPLE POLISH
+   Visual-only overrides. Existing layout and functionality
+   remain unchanged.
+============================================================ */
+
+/* ---------- RESEARCH WORKSPACE ---------- */
+
+.main-content {
+  position: relative;
+  isolation: isolate;
+  background: var(--ss-workspace) !important;
+}
+
+.main-content > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* Existing app-level ribbons are moved into the workspace
+   so they remain visible without covering the sidebar. */
+
+.app::before,
+.app::after {
+  display: none;
+}
+
+/* ---------- DECORATIVE PURPLE WAVES ---------- */
+
+.main-content::before,
+.main-content::after {
+  content: "";
+  position: fixed;
+  z-index: 0;
+  pointer-events: none;
+
+  width: min(58vw, 780px);
+  height: 145px;
+
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 900 160'%3E%3Cpath d='M0 100 C130 10 220 155 360 75 S600 5 720 75 S830 130 900 45' fill='none' stroke='%23B026FF' stroke-width='3'/%3E%3Cpath d='M0 105 C130 15 220 160 360 80 S600 10 720 80 S830 135 900 50' fill='none' stroke='%23D946FF' stroke-width='10' opacity='.55'/%3E%3Cpath d='M0 105 C130 15 220 160 360 80 S600 10 720 80 S830 135 900 50' fill='none' stroke='%23FFFFFF' stroke-width='1.5' opacity='.9'/%3E%3C/svg%3E");
+}
+
+.main-content::before {
+  top: 72px;
+  right: -6%;
+  animation: ss-cockpit-wave 13s ease-in-out infinite alternate;
+}
+
+.main-content::after {
+  bottom: -15px;
+  left: 230px;
+  transform: scaleX(-1);
+  animation: ss-cockpit-wave-reverse 16s ease-in-out infinite alternate;
+}
+
+:root[data-theme="dark"] .main-content::before,
+:root[data-theme="dark"] .main-content::after {
+  opacity: 0.72;
+  filter:
+    drop-shadow(0 0 8px #b026ff)
+    drop-shadow(0 0 22px rgba(217, 70, 255, 0.55));
+}
+
+:root[data-theme="light"] .main-content::before,
+:root[data-theme="light"] .main-content::after {
+  opacity: 0.14;
+  filter: drop-shadow(0 0 8px rgba(176, 38, 255, 0.2));
+}
+
+@keyframes ss-cockpit-wave {
+  from {
+    transform: translate3d(-1%, 0, 0) scaleY(0.94);
+  }
+  to {
+    transform: translate3d(1%, 7px, 0) scaleY(1.05);
+  }
+}
+
+@keyframes ss-cockpit-wave-reverse {
+  from {
+    transform: translate3d(1%, 0, 0) scaleX(-1) scaleY(0.94);
+  }
+  to {
+    transform: translate3d(-1%, 7px, 0) scaleX(-1) scaleY(1.05);
+  }
+}
+
+/* ---------- RESEARCH HEADER ---------- */
+
+.section-kicker {
+  color: var(--ss-purple-bright) !important;
+}
+
+.section-header h2 {
+  color: var(--ss-text) !important;
+}
+
+.section-header p {
+  color: var(--ss-muted) !important;
+}
+
+.backend-status {
+  color: var(--ss-purple-bright) !important;
+}
+
+/* ---------- RESEARCH CARDS ---------- */
+
+.config-card,
+.conditions-section,
+.condition-card,
+.run-section,
+.horizons-section,
+.result-section,
+.analysis-section,
+.result-card,
+.performance-card,
+.warnings-card,
+.raw-result {
+  background: var(--ss-panel) !important;
+  border-color: var(--ss-border) !important;
+  color: var(--ss-text) !important;
+  box-shadow: none;
+}
+
+.condition-card {
+  background: var(--ss-panel-raised) !important;
+}
+
+.config-card h3,
+.conditions-header label,
+.condition-card-header,
+.run-section strong,
+.horizons-section label,
+.analysis-header h3,
+.analysis-panel-top h4,
+.section-heading h3 {
+  color: var(--ss-text) !important;
+}
+
+.config-card p,
+.field-help,
+.conditions-header span,
+.condition-description,
+.section-meta,
+.analysis-header p {
+  color: var(--ss-muted) !important;
+}
+
+/* ---------- INPUTS AND DROPDOWNS ---------- */
+
+.config-card select,
+.config-card input,
+.rule-controls select,
+.rule-controls input,
+.experiment-search input,
+.experiment-filters select {
+  background: var(--ss-bg) !important;
+  border-color: var(--ss-border) !important;
+  color: var(--ss-text) !important;
+}
+
+.config-card select:focus,
+.config-card input:focus,
+.rule-controls select:focus,
+.rule-controls input:focus {
+  border-color: var(--ss-purple-bright) !important;
+  box-shadow: 0 0 0 2px rgba(176, 38, 255, 0.12);
+}
+
+.config-card select option,
+.rule-controls select option {
+  background: var(--ss-panel);
+  color: var(--ss-text);
+}
+
+/* ---------- CONDITION BUILDER ---------- */
+
+.condition-number {
+  color: var(--ss-purple-bright) !important;
+}
+
+.rule-label,
+.preview-label {
+  color: var(--ss-muted) !important;
+}
+
+.preview-expression,
+.preview-expression strong {
+  color: var(--ss-text) !important;
+}
+
+.preview-operator {
+  color: var(--ss-purple-bright) !important;
+}
+
+.condition-preview {
+  border-color: var(--ss-border) !important;
+}
+
+.condition-logic span {
+  background: var(--ss-border) !important;
+}
+
+.condition-logic strong {
+  color: var(--ss-muted) !important;
+}
+
+.remove-condition {
+  border-color: var(--ss-border) !important;
+  color: var(--ss-muted) !important;
+}
+
+/* ---------- BUTTONS ---------- */
+
+.secondary-button,
+.horizon-button {
+  background: var(--ss-panel-raised) !important;
+  border-color: var(--ss-border) !important;
+  color: var(--ss-subtext) !important;
+}
+
+.secondary-button:hover,
+.horizon-button:hover,
+.horizon-button.selected {
+  border-color: var(--ss-purple-bright) !important;
+  color: var(--ss-purple-bright) !important;
+  box-shadow: var(--ss-glow);
+}
+
+.run-button {
+  background: linear-gradient(
+    105deg,
+    #7900d9,
+    #b026ff 70%,
+    #d946ff
+  ) !important;
+
+  color: #ffffff !important;
+
+  border: 1px solid var(--ss-purple-bright) !important;
+
+  box-shadow:
+    0 0 12px rgba(176, 38, 255, 0.55),
+    0 0 25px rgba(176, 38, 255, 0.22) !important;
+}
+
+.run-button:hover {
+  filter: brightness(1.15);
+}
+
+/* ---------- EVALUATION HORIZONS ---------- */
+
+.horizon-button {
+  transition: all 0.2s ease;
+}
+
+.horizon-button.selected {
+  background: var(--ss-purple-soft) !important;
+  border-color: var(--ss-purple-bright) !important;
+  color: var(--ss-purple-bright) !important;
+  box-shadow: var(--ss-glow);
+}
+
+/* ---------- RESULTS AND ANALYSIS ---------- */
+
+.result-card strong,
+.horizon-label,
+.table-horizon {
+  color: var(--ss-purple-bright) !important;
+}
+
+.result-card span,
+.performance-metrics span,
+.observation-count {
+  color: var(--ss-muted) !important;
+}
+
+.performance-table th,
+.stock-analysis-table th {
+  background: var(--ss-panel-raised) !important;
+  color: var(--ss-text) !important;
+}
+
+.performance-table td,
+.stock-analysis-table td {
+  color: var(--ss-subtext) !important;
+  border-color: var(--ss-border) !important;
+}
+
+.performance-table tbody tr:hover,
+.stock-analysis-table tbody tr:hover {
+  background: var(--ss-purple-soft) !important;
+}
+
+.analysis-section {
+  background: var(--ss-panel) !important;
+  border-color: var(--ss-border) !important;
+  box-shadow: var(--ss-glow);
+}
+
+.analysis-tab {
+  border-color: var(--ss-border) !important;
+}
+
+.analysis-tab.active {
+  border-color: var(--ss-purple) !important;
+  background: var(--ss-purple-soft) !important;
+  color: var(--ss-purple-bright) !important;
+}
+
+/* ---------- PROGRESS AND STATUS ---------- */
+
+.execution-status,
+.execution-stage-window {
+  background: var(--ss-panel) !important;
+  border-color: var(--ss-border) !important;
+}
+
+.execution-progress-track {
+  background: var(--ss-panel-raised) !important;
+}
+
+.execution-progress-bar {
+  background: linear-gradient(
+    90deg,
+    #7900d9,
+    #b026ff,
+    #d946ff
+  ) !important;
+  box-shadow: 0 0 12px rgba(176, 38, 255, 0.4);
+}
+
+.execution-status-title,
+.execution-stage-name {
+  color: var(--ss-text) !important;
+}
+
+/* Keep market and result semantics intact. */
+.market-status.green,
+.positive,
+.positive-value {
+  color: var(--ss-positive) !important;
+}
+
+.market-status.red,
+.negative,
+.negative-value {
+  color: var(--ss-negative) !important;
+}
+
+.market-status.yellow,
+.unavailable {
+  color: var(--ss-warning) !important;
+}
+
+/* ---------- MOBILE SAFETY ---------- */
+
+@media (max-width: 700px) {
+  .main-content::before,
+  .main-content::after {
+    width: 85vw;
+    height: 100px;
+  }
+
+  .main-content::after {
+    left: 0;
+  }
+}
+
+
+/* Remove decorative electric waves throughout the application. */
+.app::before,
+.app::after,
+.main-content::before,
+.main-content::after {
+  content: none !important;
+  display: none !important;
+  animation: none !important;
+  background: none !important;
+  filter: none !important;
+}
+
+
+/* Product identity: Stock Scanner research-chart logo */
+.brand-icon {
+  color: var(--ss-purple-bright) !important;
+  border: 1px solid var(--ss-purple) !important;
+  border-radius: 10px;
+  background: var(--ss-purple-soft) !important;
+  box-shadow: var(--ss-glow) !important;
+}
+
+.brand-icon svg {
+  width: 26px;
+  height: 26px;
+}

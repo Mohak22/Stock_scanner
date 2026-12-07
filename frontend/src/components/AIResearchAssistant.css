@@ -1057,3 +1057,24 @@
 @media (max-width: 620px) {
   .ai-chat-message.user .ai-chat-message-body { max-width: 84%; }
 }
+
+
+.ai-chat-brand-icon,
+.ai-chat-welcome-icon {
+  color: var(--ss-purple-bright, #d946ff) !important;
+  border-color: var(--ss-purple, #b026ff) !important;
+  background: var(--ss-purple-soft, rgba(176, 38, 255, 0.14)) !important;
+  box-shadow:
+    0 0 10px rgba(176, 38, 255, 0.4),
+    0 0 22px rgba(176, 38, 255, 0.18) !important;
+}
+
+.ai-chat-brand-icon svg {
+  width: 29px;
+  height: 29px;
+}
+
+.ai-chat-welcome-icon svg {
+  width: 43px;
+  height: 43px;
+}

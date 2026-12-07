@@ -343,7 +343,7 @@ def rename_session(
                 "updated_at": _now(),
             })
             .eq("id", str(session_id))
-            .eq("status", "active")
+            .in_("status", ["active", "archived"])
             .select("*")
             .execute()
         )

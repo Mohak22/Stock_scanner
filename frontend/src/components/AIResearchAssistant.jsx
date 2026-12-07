@@ -152,6 +152,100 @@ function MarkdownMessage({ content }) {
   )
 }
 
+
+function AIResearchMark() {
+  return (
+    <svg
+      viewBox="0 0 64 64"
+      width="100%"
+      height="100%"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      {/* Circuit connections */}
+      <g
+        stroke="currentColor"
+        strokeWidth="2.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M39 15V10L46 3" />
+        <path d="M45 20L53 12V7" />
+        <path d="M48 27H57L61 23" />
+        <path d="M47 34H59" />
+      </g>
+
+      {/* Circuit endpoints */}
+      <g fill="currentColor">
+        <circle cx="46" cy="3" r="2.5" />
+        <circle cx="53" cy="7" r="2.5" />
+        <circle cx="61" cy="23" r="2.5" />
+        <circle cx="59" cy="34" r="2.5" />
+      </g>
+
+      {/* Outer speech / research loop */}
+      <path
+        d="M42 13C36 9 29 8 22 10C10 13 3 24 4 36C5 48 14 56 27 57V63L39 54C51 51 58 41 58 30"
+        stroke="currentColor"
+        strokeWidth="4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+
+      {/* Robot antenna */}
+      <path
+        d="M30 16V21"
+        stroke="currentColor"
+        strokeWidth="2.8"
+        strokeLinecap="round"
+      />
+      <circle cx="30" cy="13" r="3" fill="currentColor" />
+
+      {/* Friendly robot head */}
+      <rect
+        x="15"
+        y="21"
+        width="31"
+        height="27"
+        rx="10"
+        fill="currentColor"
+      />
+
+      {/* Robot face */}
+      <rect
+        x="18"
+        y="25"
+        width="25"
+        height="19"
+        rx="7"
+        fill="#100719"
+      />
+
+      {/* Eyes */}
+      <circle cx="25" cy="33" r="2.6" fill="#FFFFFF" />
+      <circle cx="36" cy="33" r="2.6" fill="#FFFFFF" />
+
+      {/* Friendly smile */}
+      <path
+        d="M26 38C29 41 33 41 36 38"
+        stroke="#FFFFFF"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+
+      {/* Side details */}
+      <path
+        d="M12 29V38M49 29V38"
+        stroke="currentColor"
+        strokeWidth="2.5"
+        strokeLinecap="round"
+      />
+    </svg>
+  )
+}
+
+
 function ProposalCard({
   message,
   busy,
@@ -201,7 +295,7 @@ function ProposalCard({
     )
   )
 
-    const campaignStatus =
+  const campaignStatus =
     persisted?.campaign?.status ||
     campaignProgress.status
 
@@ -215,7 +309,7 @@ function ProposalCard({
     Boolean(campaignId) &&
     !terminalCampaignStates.includes(campaignStatus) &&
     approvalState !== 'rejected'
-    
+
   useEffect(() => {
     const terminalCampaignStates = [
       'completed',
@@ -1222,7 +1316,9 @@ export default function AIResearchAssistant() {
       <aside className="ai-chat-sidebar">
         <div className="ai-chat-sidebar-top">
           <div className="ai-chat-brand">
-            <span className="ai-chat-brand-icon">⌁</span>
+            <span className="ai-chat-brand-icon">
+              <AIResearchMark />
+            </span>
             <div>
               <strong>Research AI</strong>
               <small>Stock Scanner</small>
@@ -1327,12 +1423,16 @@ export default function AIResearchAssistant() {
         <div className="ai-chat-conversation" ref={conversationRef}>
           {initializing ? (
             <div className="ai-chat-welcome">
-              <div className="ai-chat-welcome-icon">⌁</div>
+              <div className="ai-chat-welcome-icon">
+                <AIResearchMark />
+              </div>
               <h2>Preparing your research workspace</h2>
             </div>
           ) : messages.length === 0 ? (
             <div className="ai-chat-welcome">
-              <div className="ai-chat-welcome-icon">⌁</div>
+              <div className="ai-chat-welcome-icon">
+                <AIResearchMark />
+              </div>
 
               <span className="ai-chat-eyebrow">
                 YOUR RESEARCH COMPANION
