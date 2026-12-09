@@ -1,4 +1,5 @@
-const API_BASE_URL = 'http://127.0.0.1:8000'
+
+import { API_BASE_URL } from './config'
 
 async function fetchWithTimeout(
   url,
@@ -20,13 +21,13 @@ async function fetchWithTimeout(
   } catch (error) {
     if (error.name === 'AbortError') {
       throw new Error(
-        'Research API is not responding on http://127.0.0.1:8000',
+        'Research API request timed out',
         { cause: error }
       )
     }
 
     throw new Error(
-      'Cannot connect to Research API on http://127.0.0.1:8000',
+      'Cannot connect to Research API',
       { cause: error }
     )
   } finally {

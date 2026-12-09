@@ -1,0 +1,43 @@
+
+# Git
+.git/
+.github/
+
+# Python virtual environments
+venv/
+.venv/
+env/
+
+# Python cache and test artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Environment files and secrets
+.env
+.env.*
+!.env.example
+secrets/
+*.pem
+*.key
+
+# Node dependencies and build output
+node_modules/
+frontend/node_modules/
+frontend/dist/
+
+# Local caches and temporary files
+.research_cache/
+temp/
+tmp/
+
+# Generated local data
+STOCK_SCANNER_DATA/
+
+# Editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

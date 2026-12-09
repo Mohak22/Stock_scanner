@@ -2,14 +2,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { API_BASE_URL } from '../api/config'
 import {
   useAgentRunProgress,
   useAutoCampaignProgress,
 } from '../hooks/useResearchProgress'
 import './AIResearchAssistant.css'
-
-const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000'
 
 async function api(path, options = {}) {
   const response = await fetch(`${API_BASE_URL}${path}`, {

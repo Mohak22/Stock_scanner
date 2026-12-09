@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { API_BASE_URL } from '../../api/config'
 
 function ResearchResults({ researchResult, onSaveExperiment }) {
   const [activeAnalysisTab, setActiveAnalysisTab] = useState('stock')
@@ -327,7 +328,7 @@ function ResearchResults({ researchResult, onSaveExperiment }) {
 
     try {
       const response = await fetch(
-        'http://127.0.0.1:8000/agent/research/suggest',
+        `${API_BASE_URL}/agent/research/suggest`,
         {
           method: 'POST',
           headers: {
