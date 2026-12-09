@@ -1,1078 +1,492 @@
-# Stock Scanner — NSE Equity Research Cockpit
+# Stock Scanner — AI-Assisted NSE Equity Research Platform
 
-**A configurable research platform for testing rule-based hypotheses on historical NSE equity data — with temporal evaluation, estimated transaction costs and statistical baselines.**
+**An interactive research workbench for testing rule-based hypotheses on historical Indian equity-market data.** It combines a configurable quantitative research engine with a human-governed AI research assistant, experiment tracking and a Dockerized web application.
 
-Stock Scanner helps turn a market idea into a structured historical experiment. Users can configure features and signal conditions, evaluate subsequent returns across separate development, validation and final-holdout periods, estimate costs, compare selected signals with a date-matched random baseline, and inspect diagnostics in a React-based Research Cockpit.
+Stock Scanner is designed to help answer a more useful question than “Which stocks match this indicator?”: **Does a rule show evidence of a repeatable relationship with subsequent returns when evaluated across time, costs and statistical baselines?**
 
-> **Project status:** The research and evaluation workflow is implemented. A documented, reproducible case study with development, validation and holdout findings is still being prepared. No strategy-performance claim is made here.
->
-> **Research software, not an investment product.** Results are historical estimates under explicit assumptions. They are not live-trading results, investment advice, or evidence that a strategy will remain profitable.
+The application supports NSE equity research using archived daily market data. Users can configure features and entry conditions, evaluate signals across separate development, validation and final-holdout periods, inspect costs and diagnostics, and use an LLM-assisted workflow to formulate and iterate on research experiments.
 
-## Quickstart
+> **Research software, not an investment product.** No strategy is presented here as proven profitable. Historical estimates depend on data quality, evaluation conventions and modelling assumptions; they are not live-trading results or investment advice.
 
-The application uses a Python/FastAPI backend and a React/Vite frontend. It also reads historical data from a separate private repository, so a GitHub token with access to that repository is required for data-backed use.
+---
 
-```bash
-git clone https://github.com/Mohak22/Stock_scanner.git
-cd Stock_scanner
+## Project snapshot
 
-conda create -n stockscanner python=3.11 -y
-conda activate stockscanner
+| Area | Implementation |
+|---|---|
+| Market | NSE-listed Indian equities |
+| Research interface | React Research Cockpit |
+| API | FastAPI |
+| Research engine | Python, pandas and NumPy |
+| Statistical controls | Chronological evaluation, date-stratified random baseline, Bonferroni and Benjamini–Hochberg adjustments |
+| AI workflow | LangGraph, LLM provider abstraction, Pydantic validation and deterministic guardrails |
+| Persistence | Private GitHub data repository and Supabase |
+| Frontend delivery | Vite build, Nginx reverse proxy |
+| Deployment | Docker and Docker Compose |
+| Tests | pytest |
 
-python -m pip install --upgrade pip
-pip install -r requirements.txt
+**Repositories:** [Application code](https://github.com/Mohak22/Stock_scanner) · Market data and research artefacts are maintained separately in a private repository, <code>Mohak22/STOCK_SCANNER_DATA</code>.
 
-cd frontend
-npm install
-cd ..
-```
+## Why I built it
 
-Create a local `.env` file in the project root:
+A scanner can identify stocks that satisfy technical conditions, but a matching rule is not evidence of an edge. A historical result can look attractive because the rule was tuned repeatedly, future information leaked into the signal, costs were ignored, or the comparison baseline was weak.
 
-```dotenv
-DEMO_MODE=true
-STOCK_SCANNER_DATA_TOKEN=replace_with_your_github_token
-FRONTEND_ORIGINS=http://localhost:5173
-```
+I built the Research Cockpit to make that investigation more systematic:
 
-Start the backend in one terminal:
+1. Define a stock universe, time periods, features and entry conditions.
+2. Generate signals from information available at the signal date.
+3. Evaluate subsequent outcomes separately across chronological research stages.
+4. Compare gross and estimated net returns against a date-matched random baseline.
+5. Inspect statistical adjustments, market context and data-quality diagnostics.
+6. Save experiments, compare results and create versioned strategy records.
+7. Use an AI assistant to help formulate research questions and propose controlled next experiments without handing the calculations or research controls to the LLM.
 
-```bash
-uvicorn api.main:app --reload --host 127.0.0.1 --port 8000
-```
+The central design principle is **LLM-assisted research, deterministic evaluation**.
 
-Start the frontend in another terminal:
+## What the application does
 
-```bash
-cd frontend
-npm run dev
-```
+### 1. Configurable quantitative research
 
-Open the local Vite URL printed in the terminal (normally `http://localhost:5173`).
+The Research Cockpit uses a feature registry shared by the frontend and backend. Users can configure a research universe, date ranges, evaluation horizons and logical entry conditions without hard-coding each hypothesis.
 
-**Important:** `DEMO_MODE=true` is the safe read-only default. Research execution and write-capable routes are not available in this mode. The full research workflow requires `DEMO_MODE=false` in a trusted local development environment. Review the security and configuration notes below before changing it; do not expose an unprotected Development Mode server publicly.
+Conditions can compare a feature with a numeric threshold or another feature, using operators such as <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code>, <code>==</code> and <code>!=</code>. Feature parameters are validated against the registry.
 
-------------------------------------------------------------------------
+The feature set includes:
 
-## Contents
+- **Price:** Open, High, Low and Close.
+- **Volume and delivery:** Traded volume, average volume, delivery percentage and average delivery percentage.
+- **Technical indicators:** RSI, EMA and SMA with configurable lookback periods.
+- **Returns:** Percentage returns over configurable lookbacks.
+- **Price action:** Candle range, body, upper and lower wicks, wick/body percentages and close position.
 
--   [Project at a glance](#project-at-a-glance)
--   [Why this project exists](#why-this-project-exists)
--   [Core capabilities](#core-capabilities)
--   [Research workflow](#research-workflow)
--   [Evaluation methodology](#evaluation-methodology)
--   [Data and universe methodology](#data-and-universe-methodology)
--   [System architecture](#system-architecture)
--   [Technology stack](#technology-stack)
--   [Repository structure](#repository-structure)
--   [Local setup](#local-setup)
--   [Environment configuration](#environment-configuration)
--   [Running the application](#running-the-application)
--   [API overview](#api-overview)
--   [Testing](#testing)
--   [Important assumptions and
-    limitations](#important-assumptions-and-limitations)
--   [Security and safe operation](#security-and-safe-operation)
--   [Disclaimer](#disclaimer)
+Rolling calculations are performed by symbol. Warm-up observations remain unavailable until the required lookback exists; they are not treated as valid signals.
 
-------------------------------------------------------------------------
+### 2. Chronological research stages
 
-## Project at a glance
+A research request can define up to three non-overlapping, chronologically ordered stages:
 
-  -----------------------------------------------------------------------
-  Area                                Implementation
-  ----------------------------------- -----------------------------------
-  Market                              NSE-listed Indian equities
+| Stage | Intended use |
+|---|---|
+| Development | Explore and refine the initial hypothesis |
+| Validation | Check whether the chosen hypothesis behaves similarly on a separate period |
+| Final holdout | Reserve a later period for a less frequently consulted evaluation |
 
-  Data                                Historical equity bhavcopy archives
-                                      and NIFTY 50 benchmark data
+The evaluator requires both the signal date and its outcome date to fall within the same stage. A signal near a stage boundary cannot borrow a future outcome from the next stage. Each requested horizon is assessed independently.
 
-  Research interface                  React frontend --- Research Cockpit
+This is a chronological evaluation design, not a guarantee against all forms of overfitting. Repeatedly tuning against validation or holdout results can still undermine the value of those periods.
 
-  API                                 FastAPI
+### 3. Temporal evaluation and benchmark alignment
 
-  Research engine                     Python, pandas and NumPy
+The current research convention is explicit:
 
-  Signal construction                 Configurable feature expressions
-                                      and logical conditions
+- A signal is generated using feature information associated with date **T**.
+- The entry-price proxy is the **close on T**.
+- T+1 is the close of the next available trading session for that symbol.
+- T+N is the close of the N-th subsequent available session for that symbol.
+- Weekends, exchange holidays and absent symbol observations do not count as additional sessions.
+- The NIFTY 50 benchmark is aligned to the stock's actual signal and outcome dates.
 
-  Evaluation                          Development, validation and
-                                      final-holdout periods
+Returns use the close-to-close convention:
 
-  Horizons                            Configurable forward horizons; the
-                                      interface currently offers T+1,
-                                      T+3, T+5 and T+10
+**(Outcome close / signal-date close − 1) × 100**
 
-  Costs                               Explicit NSE equity-delivery cost
-                                      estimates and configurable
-                                      assumptions
+The same-day close is a research proxy, not a claim that an order could have been filled at that price after observing the completed session. The evaluator does not simulate next-session opening fills, order-book liquidity, partial fills or market impact.
 
-  Baseline                            Date-stratified random-selection
-                                      benchmark
+### 4. Transaction-cost estimates
 
-  Statistical safeguards              Temporal stage boundaries, random
-                                      baseline, Bonferroni and
-                                      Benjamini--Hochberg corrections
+The cost model preserves gross returns and calculates estimated net returns using explicit assumptions. It accounts for configured brokerage, STT, exchange transaction charges, SEBI charges, stamp duty, GST and slippage.
 
-  Persistence                         Separate GitHub data repository for
-                                      market data and research records
+The assumptions are visible and configurable; they are not estimates derived from actual broker fills or order-book data. Results should be interpreted as scenario estimates, not realised trading performance.
 
-  Tests                               pytest
-  -----------------------------------------------------------------------
+### 5. Random baseline and multiple-testing controls
 
-The application separates the code repository from the data repository:
+The date-stratified random baseline compares selected signals with randomly sampled eligible candidates on the **same dates**, preserving the number of eligible selected signals per date. Sampling is without replacement within each date. The permutation count and random seed are configurable.
 
--   **Application repository:** `Mohak22/Stock_scanner`
--   **Data repository:** `Mohak22/STOCK_SCANNER_DATA`
+The resulting p-values are **nominal**. The baseline does not fully correct for serial dependence, overlapping outcome windows, dependence across securities or experimentation across many separate runs.
 
-The data repository is private and is accessed by the backend through
-the GitHub API.
+The research pipeline also calculates:
 
-------------------------------------------------------------------------
+- **Bonferroni-adjusted p-values**, to control family-wise error under the defined testing family.
+- **Benjamini–Hochberg-adjusted p-values**, to control the false discovery rate under the defined testing family.
 
-## Why this project exists
+The current correction scope is limited to valid horizons within a research run and stage. It is not a global correction across every strategy, parameter and experiment tried over time.
 
-A stock scanner can identify securities that satisfy a collection of
-technical or market conditions. That alone does not establish whether
-those conditions contain useful information.
+### 6. Diagnostics and market context
 
-A rule can look attractive because it was selected after examining
-historical data, because the evaluation accidentally uses information
-from the future, because transaction costs are ignored, or because the
-result is compared against an inappropriate baseline.
+Research results include signal-level outcomes, performance summaries, warnings, data diagnostics, cost analysis, random-baseline output and breakdowns by stock, feature bucket and market regime.
 
-The Research Cockpit is intended to make that investigation more
-structured.
+The regime engine uses trailing NIFTY 50 returns to classify market conditions. These breakdowns help investigate whether observed behaviour differs across market environments; they do not establish that a regime-specific rule will generalise.
 
-It provides a configurable workflow to:
+### 7. Experiment and strategy lifecycle
 
-1.  Define a research universe and historical period.
-2.  Select indicators and market features.
-3.  Express entry conditions without hard-coding every hypothesis.
-4.  Evaluate the resulting signals over subsequent trading sessions.
-5.  Preserve separate development, validation and final-holdout periods.
-6.  Estimate gross and net outcomes after assumed transaction costs.
-7.  Compare the selected signals with random eligible selections on
-    matching dates.
-8.  Review diagnostics and market-regime breakdowns.
-9.  Save experiments and promote research into a versioned strategy
-    record.
+The application includes experiment history and detail views, experiment comparison, a strategy library and strategy detail views. Research records are stored separately from the application source code in the private data repository.
 
-The objective is **hypothesis evaluation and research discipline**, not
-to present a collection of profitable strategies as established facts.
+Experiments can be saved and compared. A selected experiment can be used to create a versioned strategy record, with locking/versioning functionality available in the research API. Strategy execution is a separate, optional integration; it is not part of the statistical backtest.
 
-------------------------------------------------------------------------
+## AI research assistant and agentic workflow
 
-## Core capabilities
+The AI component is designed as a research copilot, **not an autonomous trading agent**. It helps translate a research question into a structured experiment and supports controlled iteration using saved evidence.
 
-### 1. Configurable research conditions
+### Natural-language research design
 
-The frontend provides a research-condition builder backed by a feature
-registry.
+The assistant can handle research questions and experiment requests, and distinguish between:
 
-Conditions can compare a feature with a numeric value or another
-feature. Supported comparison operators include:
+- **New research:** Start an independent hypothesis.
+- **Revision:** Change an existing proposal's configuration.
+- **Follow-up:** Design a new investigation informed by a completed experiment's evidence.
+- **Clarification:** Ask for missing information when the research intent or target is ambiguous.
 
--   `<`
--   `<=`
--   `>`
--   `>=`
--   `==`
--   `!=`
+The LangGraph research-design workflow carries conversation and experiment context through a state graph. The designer can return a clarification or a proposed experiment containing the research question, hypothesis, rationale, expected learning, experiment type and confidence.
 
-Expressions support a non-negative multiplier. Feature parameters are
-validated against the feature registry rather than being accepted
-without checks.
+The proposed configuration is then validated against the Pydantic <code>ResearchRequest</code> model and the supported feature registry. A proposal that fails validation is rejected; it is not passed to the research executor.
 
-Examples of research questions that can be expressed include:
+### LLM proposals, deterministic construction and guardrails
 
--   Does a low RSI reading identify stocks with different subsequent
-    returns?
--   Does volume above its rolling average change the outcome
-    distribution?
--   Does delivery percentage, or its rolling average, add useful
-    information?
--   Does a price-action condition behave differently across market
-    regimes?
+A separate research-agent module supports Ollama, OpenAI and Gemini provider configurations. The LLM produces a **semantic experiment proposal**; Python deterministically constructs the structured research request.
 
-These are examples of hypotheses to investigate, not claims that the
-conditions are profitable.
+Deterministic guardrails check proposal structure and supported features, experiment type, duplicate configurations, parent lineage, controlled changes and holdout governance. The LLM is not trusted to enforce these rules by itself.
 
-### 2. Feature engineering
+The execution path remains separated:
 
-The feature engine supports price, volume, delivery, return,
-technical-indicator and candle/price-action features.
+1. The assistant interprets the user's request and prepares a proposal.
+2. The backend validates the proposed research configuration.
+3. The user can approve or reject the proposal.
+4. The deterministic Python research executor performs the calculations after approval.
+5. Evidence and experiment state are persisted for later review.
 
-The current feature registry includes:
+### Bounded research campaigns
 
-  -----------------------------------------------------------------------
-  Category                            Features
-  ----------------------------------- -----------------------------------
-  Price                               Open, High, Low, Close
+Research campaigns support semi-automatic and automatic progression modes. Follow-up design uses development and validation evidence; final-holdout evidence is deliberately excluded from iterative follow-up context. Campaign checks preserve the original evaluation protocol and enforce a maximum of **three experiments per campaign**.
 
-  Volume                              Traded volume, average volume
+Campaign state, proposal history and run status are persisted through Supabase. The assistant includes recovery logic for eligible interrupted runs after an application restart. These controls make the workflow more structured than a chatbot that simply generates a new strategy prompt after every result.
 
-  Delivery                            Delivery percentage, average
-                                      delivery percentage
+### AI boundaries
 
-  Technical indicators                RSI, EMA, SMA
-
-  Returns                             Percentage return over a
-                                      configurable lookback
-
-  Candle / price action               Upper wick, lower wick, candle
-                                      range, body, wick percentages, body
-                                      percentage and close position
-  -----------------------------------------------------------------------
-
-Rolling features are calculated by symbol. Their warm-up observations
-remain unavailable until the required lookback has been observed;
-missing warm-up values should not be treated as valid signals.
-
-### 3. Multiple research periods
-
-A research request can define up to three chronologically ordered
-periods:
-
--   **Development:** explore a hypothesis and make research decisions.
--   **Validation:** examine whether the selected hypothesis behaves
-    similarly on a separate period.
--   **Final holdout:** reserve a later period for a final, less
-    frequently consulted evaluation.
-
-The API validates that the periods are supplied in complete start/end
-pairs and do not overlap. A later stage must start after the previous
-stage ends.
-
-The application does not make a strategy statistically valid merely by
-dividing dates into three periods. The researcher must still avoid
-repeatedly tuning a hypothesis against validation or holdout results.
-
-### 4. Temporal outcome evaluation
-
-The temporal evaluator works with each symbol's available observations.
-Weekends, exchange holidays and missing symbol observations do not count
-as additional symbol trading sessions.
-
-The current convention is:
-
-  -----------------------------------------------------------------------
-  Term                                Definition
-  ----------------------------------- -----------------------------------
-  Signal                              Generated from feature information
-                                      associated with the signal date
-
-  Entry proxy                         Signal-date closing price
-
-  T+1                                 Next available observation for that
-                                      symbol, using its closing price
-
-  T+N                                 Close of the N-th subsequent
-                                      available observation for that
-                                      symbol
-
-  Stage eligibility                   Both the signal date and the
-                                      outcome date must fall inside the
-                                      evaluated stage
-  -----------------------------------------------------------------------
-
-Returns are calculated close-to-close:
-
-`(outcome_close / signal_date_close - 1) × 100`
-
-Each horizon is assessed independently. A signal can have an eligible
-T+1 outcome while its T+5 outcome is unavailable or falls outside the
-stage.
-
-The evaluator also aligns the NIFTY 50 benchmark to the stock's actual
-signal and outcome dates, allowing market return and excess return to be
-calculated over the same date window.
-
-### 5. Transaction-cost estimates
-
-The cost model preserves gross returns and adds estimated net returns.
-
-The default model explicitly represents:
-
--   Brokerage assumption
--   Securities Transaction Tax (STT)
--   Exchange transaction charges
--   SEBI charges
--   Stamp duty
--   GST on the modelled service-charge base
--   Assumed adverse slippage on both sides
-
-The current default slippage assumption is **5 basis points per side**.
-It is a modelling assumption, not a value estimated from historical
-bid--ask spreads or actual fills.
-
-The cost calculation uses effective buy- and sell-side rates and adjusts
-the entry and exit prices accordingly. Net summaries include only
-observations marked eligible for the relevant horizon.
-
-The output also documents excluded or broker-dependent charges,
-including per-scrip DP/depository charges, IPFT and minimum/rounded
-rupee charges, and broker-specific deviations.
-
-### 6. Date-stratified random baseline
-
-A strategy's performance should not be interpreted in isolation. The
-research engine compares selected signals with randomly selected
-eligible candidates.
-
-The implemented baseline:
-
-1.  Uses dates on which the selected strategy actually generated
-    signals.
-2.  Preserves the number of eligible strategy outcomes on each date.
-3.  Samples candidate outcomes without replacement within each date.
-4.  Repeats the sampling procedure (999 permutations by default).
-5.  Compares the observed mean net excess return with the simulated null
-    distribution.
-6.  Reports the null-distribution quantiles and a one-sided nominal
-    p-value.
-
-The random generator uses a deterministic seed, with a horizon-specific
-offset, to support repeatable runs.
-
-This is a date-matched selection baseline. It is **not** a complete
-model of portfolio construction, capital constraints, execution, serial
-dependence or overlapping positions.
-
-### 7. Multiple-testing corrections
-
-The research engine calculates:
-
--   Bonferroni-adjusted p-values
--   Benjamini--Hochberg adjusted p-values
-
-The current correction family covers valid horizon p-values **within one
-research run and one evaluation stage**.
-
-It does not correct for every strategy variant, parameter combination,
-separate research run or hypothesis explored over time. It also does not
-repair invalid p-values or remove dependence caused by overlapping
-forward-return windows.
-
-Statistical significance is not equivalent to economic significance or
-future profitability.
-
-### 8. Diagnostics and market-regime analysis
-
-The research output includes summary and performance information,
-diagnostics, warnings, random-baseline results, cost analysis,
-signal-level outcomes and market-regime analysis.
-
-Market-regime analysis uses NIFTY 50 market data and a trailing-return
-regime calculation. It is intended to help inspect whether a signal's
-observed behaviour differs across market conditions; it should not be
-interpreted as proof that a regime-specific rule will generalise.
-
-### 9. Experiment and strategy records
-
-The frontend includes:
-
--   Research configuration
--   Experiment history
--   Experiment detail
--   Strategy library
--   Strategy detail
-
-The experiment API stores research records and strategy records in the
-separate `STOCK_SCANNER_DATA` repository. Saving and other write-capable
-integrations are not exposed in Demo Mode.
-
-### 10. Background research execution and progress
-
-Research requests are submitted as background jobs. The API returns a
-job identifier, tracks status and progress, and streams progress updates
-to the frontend using Server-Sent Events (SSE).
-
-Progress is monotonic: it does not move backwards, and the progress
-tracker does not mark a stage complete until the underlying operation
-has actually returned.
-
-------------------------------------------------------------------------
-
-## Research workflow
-
-A typical research run follows this sequence:
-
-``` mermaid
-flowchart TD
-    A[Configure universe and date ranges] --> B[Select features and conditions]
-    B --> C[Load historical bhavcopy data]
-    C --> D[Validate data and universe]
-    D --> E[Calculate features]
-    E --> F[Calculate market regime]
-    F --> G[Generate signals]
-    G --> H[Evaluate development period]
-    H --> I[Estimate transaction costs]
-    I --> J[Build date-stratified random baseline]
-    J --> K[Apply multiple-testing corrections]
-    K --> L[Generate diagnostics and regime analysis]
-    L --> M{Validation period configured?}
-    M -->|Yes| N[Evaluate validation period]
-    M -->|No| O[Prepare final result]
-    N --> P{Final holdout configured?}
-    P -->|Yes| Q[Evaluate final holdout]
-    P -->|No| O
-    Q --> O
-    O --> R[Review and save experiment]
-```
-
-The engine calculates features and signals over the configured
-historical data, then evaluates outcomes separately inside each
-requested stage. This allows lookback information before a stage to be
-available for feature calculation while enforcing strict stage
-boundaries on signal and outcome eligibility.
-
-------------------------------------------------------------------------
-
-## Evaluation methodology
-
-This section is intentionally explicit because the validity of a
-historical research result depends on the assumptions behind it.
-
-### Temporal convention and execution caveat
-
-The current evaluator uses the signal-date close as an **entry-price
-proxy**. If a signal is calculated using the completed day's closing
-price, a trader cannot generally assume that the same closing price was
-available for an order submitted after observing that close.
-
-Consequently:
-
--   The current result is a close-to-close historical research
-    convention.
--   It is not a simulation of an executable market-on-close order.
--   It does not model next-session opening execution.
--   It does not model order-book liquidity, partial fills or market
-    impact.
-
-This convention is useful for consistent exploratory comparisons, but a
-live-execution or deployable strategy assessment would require an
-execution model aligned with when the signal becomes observable and when
-an order could realistically be filled.
-
-### Stage boundaries
-
-A signal is eligible for a stage only when its signal date is within
-that stage. Its outcome is eligible only when the corresponding future
-outcome date is also within the same stage.
-
-A signal near the end of a period is therefore not allowed to use an
-outcome from the next period. The evaluator records an outcome status
-rather than silently including a cross-boundary return.
-
-### Benchmark alignment
-
-The benchmark return is measured over the same
-signal-date-to-outcome-date interval used for the stock. Where the
-matching benchmark observation is unavailable, the benchmark status
-records that limitation and excess return is not fabricated.
-
-### Random baseline interpretation
-
-The random baseline asks whether the selected signals outperform random
-eligible candidates sampled on the same dates while preserving the
-selected strategy's eligible signal count.
-
-Its p-value is nominal. In particular, the current procedure does not
-fully account for:
-
--   Serial dependence in daily returns
--   Overlapping forward-return windows
--   Dependence between securities
--   Repeated experimentation across runs and strategy variants
-
-A small nominal p-value should therefore be treated as one diagnostic,
-not as a definitive proof of an edge.
-
-------------------------------------------------------------------------
-
-## Data and universe methodology
-
-### Historical market data
-
-The backend reads archived historical NSE equity bhavcopy files from the
-private `STOCK_SCANNER_DATA` repository. The data access layer:
-
--   Uses the GitHub Contents API.
--   Reads the configured `main` branch.
--   Locates archived date-specific bhavcopy files.
--   Downloads selected files concurrently, with a bounded worker count.
--   Retries selected transient HTTP and connection failures.
--   Restores chronological order before combining the files.
--   Normalises symbol and timestamp fields.
-
-The research engine also loads NIFTY 50 benchmark data for market-return
-and market-regime calculations.
-
-The data repository is separate from this application repository. A user
-setting up the project must have access to both repositories and must
-configure an appropriate GitHub token.
-
-### Universe selection and survivorship considerations
-
-The universe configuration supports several universe types, including
-all stocks, sector/industry groupings, major stocks and explicit
-symbols.
-
-Two membership concepts are important:
-
-**Current snapshot**
-
-A current universe file is used to select symbols. Applying today's
-universe to historical dates can introduce survivorship bias because
-companies that are no longer in the current universe may be absent.
-
-**Point-in-time all-stocks proxy**
-
-For the all-stocks option, point-in-time membership can be derived from
-historical EQ-series symbol/date records in archived bhavcopy data. The
-current universe file is not used to filter those historical rows.
-
-This is a historical-tradability proxy, not an official
-listing/delisting master. Its reliability depends on the completeness
-and historical coverage of the archived bhavcopy data.
-
-Point-in-time historical sector classifications and historical index
-constituents are not currently available through this mechanism. Other
-universe selections use current-snapshot membership unless the
-application explicitly supports a historical source for that selection.
-
-The data-validation logic also checks expected benchmark trading-session
-coverage against observed bhavcopy sessions. This can detect missing
-whole sessions, but it cannot independently prove that every individual
-security record is present.
-
-------------------------------------------------------------------------
+The LLM does not calculate returns, determine statistical significance, change the evaluation engine's results or independently approve an experiment. Numerical outputs come from the Python research pipeline. The assistant is not connected to live web search or current market data, and the existence of a broker integration does not make the AI a live trading system.
 
 ## System architecture
 
-``` mermaid
-flowchart LR
-    U[User] --> FE[React Research Cockpit]
-    FE --> API[FastAPI application]
-    API --> JOB[Background research job]
-    JOB --> DATA[GitHub data repository]
-    JOB --> ENGINE[Python research engine]
-    ENGINE --> FEATURES[Feature engineering]
-    ENGINE --> TEMP[Temporal evaluator]
+The platform separates the conversational design layer from deterministic research execution and from storage.
+
+~~~mermaid
+flowchart TD
+    USER[User] --> UI[React Research Cockpit]
+    UI --> API[FastAPI]
+    UI --> CHAT[AI Research Assistant API]
+
+    CHAT --> INTENT[Intent and experiment-reference resolution]
+    INTENT --> GRAPH[LangGraph research designer]
+    GRAPH --> VALIDATE[Pydantic schema and deterministic validation]
+    VALIDATE --> APPROVAL[User approval or rejection]
+    APPROVAL --> EXEC[Deterministic research executor]
+
+    API --> EXEC
+    EXEC --> DATA[Private GitHub market-data repository]
+    EXEC --> ENGINE[Python research engine]
+
+    ENGINE --> FEATURES[Feature and signal calculation]
+    ENGINE --> TEMPORAL[Temporal stage evaluation]
     ENGINE --> COST[Transaction-cost model]
-    ENGINE --> BASE[Random baseline]
-    ENGINE --> STATS[Multiple-testing corrections]
-    ENGINE --> DIAG[Diagnostics and regime analysis]
-    DIAG --> API
-    API --> FE
-    API --> STORE[Experiment and strategy storage]
-    STORE --> DATA
-```
+    ENGINE --> BASELINE[Random baseline and p-value adjustments]
+    ENGINE --> DIAG[Diagnostics and market-regime analysis]
 
-### Backend
+    DIAG --> RESULTS[Research results]
+    RESULTS --> UI
+    RESULTS --> EXPERIMENTS[Experiment and strategy records]
+    EXPERIMENTS --> DATA
 
-The FastAPI application provides:
+    CHAT --> SUPABASE[Supabase sessions, ledger and campaigns]
+    EXEC --> SUPABASE
+~~~
 
--   System and health endpoints
--   Historical data endpoints
--   Research feature and universe metadata
--   Dataset information
--   Background research jobs
--   Job-status retrieval
--   SSE progress streaming
+### Main components
 
-The research executor orchestrates data loading, universe filtering,
-feature calculation, signal generation, temporal evaluation, cost
-estimation, baseline comparison and diagnostics.
+| Component | Responsibility |
+|---|---|
+| React frontend | Research configuration, assistant chat, progress, results, experiment history and strategy views |
+| FastAPI | Data/API layer, request validation, background research jobs and conditional integration routes |
+| LangGraph workflow | Initial experiment design, proposal revision, follow-up design and validation flow |
+| Research agent | LLM-assisted semantic proposals with deterministic request construction and guardrails |
+| Python research engine | Feature calculation, signal generation, temporal evaluation, costs, baselines and diagnostics |
+| GitHub data repository | Archived market data and persisted experiment/strategy artefacts |
+| Supabase | Assistant sessions, conversation/ledger records, agent runs and research campaigns |
+| Nginx and Docker Compose | Serves the built frontend and proxies API/SSE traffic to FastAPI |
 
-### Frontend
-
-The React application is organised around a Research Cockpit with
-separate views for configuring research, reviewing saved experiments and
-browsing strategy records.
-
-The research form retrieves the feature registry from the API and
-constructs a validated research request. It submits the job, listens to
-progress events and retrieves the completed result.
-
-### Data and persistence
-
-The application code and market/research data are kept in separate
-GitHub repositories. The backend uses the GitHub API for historical data
-access and for write-capable experiment/strategy persistence when the
-application is running outside Demo Mode.
-
-------------------------------------------------------------------------
+The research job manager currently uses an in-memory, process-local store for job status and progress. It is suitable for the current application workflow, but it is not a durable distributed task queue.
 
 ## Technology stack
 
-### Backend and research
+**Backend and quantitative research:** Python 3.11, FastAPI, Pydantic, pandas, NumPy, SciPy and pytest.
 
--   Python 3.11
--   FastAPI
--   Pydantic
--   pandas
--   NumPy
--   SciPy
--   scikit-learn
--   yfinance
--   pytest
+**Frontend:** React, JavaScript, Vite, CSS and React Markdown.
 
-### Frontend
+**Agentic AI:** LangGraph, provider integrations for Ollama/OpenAI/Gemini, structured proposal models and deterministic Python guardrails.
 
--   React
--   Vite
--   JavaScript
+**Data and persistence:** NSE bhavcopy archives, NIFTY 50 benchmark data, GitHub REST API and Supabase.
 
-### Data, integrations and automation
+**Deployment:** Docker, Docker Compose, multi-stage frontend image build and Nginx reverse proxy.
 
--   GitHub REST API
--   GitHub Actions (for repository automation where configured)
--   Playwright (for browser automation workflows)
--   PostgreSQL / pgvector dependencies
--   LangChain and OpenAI client dependencies for optional AI-related
-    modules
-
-Not every dependency is required for every execution path. Some
-integrations are optional and may require additional credentials, system
-packages or configuration.
-
-------------------------------------------------------------------------
+Optional integration modules include Zerodha connectivity, with paper execution as the configured default. Live execution is disabled unless explicitly enabled through configuration.
 
 ## Repository structure
 
-The main application repository is organised approximately as follows:
-
-``` text
+~~~text
 Stock_scanner/
 ├── api/
-│   ├── data/
-│   │   └── github_data.py
-│   ├── research/
-│   │   ├── executor.py
-│   │   ├── experiment_api.py
-│   │   ├── features.py
-│   │   ├── job.py
-│   │   ├── models.py
-│   │   └── universe.py
-│   ├── main.py
-│   └── ...
+│   ├── data/                    # GitHub-backed market-data access
+│   ├── execution/               # Optional broker integration
+│   ├── integrations/            # Supabase client
+│   ├── research/                # Request models, executor, jobs, universes
+│   ├── research_agent/          # LLM proposal generation and guardrails
+│   ├── research_assistant/      # Chat, approval and campaign APIs
+│   ├── research_campaigns/      # Evidence, policy and campaign controls
+│   ├── research_workflow/       # LangGraph research-design workflow
+│   └── main.py                  # FastAPI application
 ├── research/
-│   └── engine/
-│       ├── condition_engine.py
-│       ├── cost_model.py
-│       ├── feature_engine.py
-│       ├── multiple_testing.py
-│       ├── random_baseline.py
-│       ├── regime_engine.py
-│       ├── research_engine.py
-│       └── temporal_evaluation.py
-├── indicators/
-│   ├── ema_engine.py
-│   └── rsi_engine.py
+│   └── engine/                  # Features, returns, temporal evaluation,
+│                                # costs, baselines, testing and diagnostics
+├── indicators/                  # RSI and EMA calculations
+├── fetch/                       # Market-data acquisition
+├── processing/                  # Bhavcopy and historical-data processing
+├── backtesting/                 # Backtesting and experiment utilities
+├── strategies/                  # Strategy implementations
 ├── frontend/
-│   ├── src/
-│   │   ├── components/
-│   │   ├── api/
-│   │   ├── App.jsx
-│   │   └── main.jsx
-│   ├── package.json
-│   └── vite.config.js
-├── tests/
-│   └── test_temporal_evaluation.py
+│   ├── src/components/          # Cockpit, assistant, experiments, strategies
+│   ├── Dockerfile               # Multi-stage Vite + Nginx image
+│   └── nginx.conf               # API and SSE reverse proxy
+├── tests/                       # Research, statistics, workflow and API tests
+├── Dockerfile                   # FastAPI image
+├── docker-compose.yml           # Backend and frontend services
 ├── requirements.txt
-└── .gitignore
-```
+└── README.md
+~~~
 
-This is a map of the main components, not an exhaustive listing of every
-file.
+## Run with Docker Compose
 
-------------------------------------------------------------------------
-
-## Local setup
+Docker Compose is the quickest way to run the containerized application.
 
 ### Prerequisites
 
--   Python 3.11
--   Node.js and npm
--   Git
--   Access to the private `Mohak22/STOCK_SCANNER_DATA` repository
--   A GitHub token with the required repository permissions
+- Docker Desktop or Docker Engine with the Compose plugin.
+- Access to the private <code>Mohak22/STOCK_SCANNER_DATA</code> repository.
+- A GitHub token with read access to the private data repository.
 
-Some optional modules may also require system tools or separate service
-credentials.
+### 1. Clone the application
 
-### 1. Clone the application repository
-
-``` bash
+~~~bash
 git clone https://github.com/Mohak22/Stock_scanner.git
 cd Stock_scanner
-```
+~~~
 
-### 2. Create and activate a Python environment
+### 2. Create the environment file
 
-Using Conda:
+Copy the example file and add your own GitHub token:
 
-``` bash
-conda create -n stockscanner python=3.11 -y
-conda activate stockscanner
-```
+**Windows PowerShell**
 
-Or using `venv`:
+~~~powershell
+Copy-Item .env.example .env
+~~~
 
-``` bash
+**macOS / Linux**
+
+~~~bash
+cp .env.example .env
+~~~
+
+At minimum, configure <code>STOCK_SCANNER_DATA_TOKEN</code> in <code>.env</code>. Do not commit the real <code>.env</code> file or share its credentials.
+
+### 3. Build and start both services
+
+~~~bash
+docker compose up --build -d
+~~~
+
+Open the frontend at **http://localhost**.
+
+Useful endpoints:
+
+- Frontend: http://localhost
+- FastAPI: http://localhost:8000
+- API documentation: http://localhost:8000/docs
+- Health check: http://localhost:8000/health
+
+The frontend container serves the production Vite build through Nginx. Nginx forwards <code>/api/</code> requests to the backend service and is configured to support Server-Sent Events (SSE).
+
+### 4. Inspect or stop the services
+
+~~~bash
+docker compose ps
+docker compose logs -f
+docker compose down
+~~~
+
+### Docker Demo Mode
+
+The Compose configuration explicitly sets <code>DEMO_MODE=true</code>. This is intentional: the containerized quickstart exposes the read-only application surface. Non-GET requests are rejected, and write-capable research, AI assistant, campaign and broker routes are not registered in this mode.
+
+The Docker quickstart therefore demonstrates the containerized frontend/backend application; it does **not** enable the complete AI-assisted research workflow. To use write-capable research and AI features, configure the required service credentials and run the application in a trusted local development environment as described below. Do not expose an unprotected Development Mode server to the public internet.
+
+## Run locally for development
+
+### Prerequisites
+
+- Python 3.11
+- Node.js and npm
+- Git
+- Access to the private data repository
+- Appropriate credentials for the integrations being used
+
+### 1. Install backend dependencies
+
+~~~bash
 python -m venv .venv
-```
+~~~
 
 Activate the environment:
 
 **Windows PowerShell**
 
-``` powershell
+~~~powershell
 .venv\Scripts\Activate.ps1
-```
+~~~
 
 **macOS / Linux**
 
-``` bash
+~~~bash
 source .venv/bin/activate
-```
+~~~
 
-### 3. Install Python dependencies
+Install the pinned Python dependencies:
 
-``` bash
+~~~bash
 python -m pip install --upgrade pip
 pip install -r requirements.txt
-```
+~~~
 
-### 4. Install frontend dependencies
+### 2. Install frontend dependencies
 
-``` bash
+~~~bash
 cd frontend
-npm install
+npm ci
 cd ..
-```
+~~~
 
-### 5. Configure environment variables
+### 3. Configure environment variables
 
-Create a local `.env` file in the project root. Do not commit it.
+Start from <code>.env.example</code>. For full local research and AI-assisted workflows, review the relevant settings:
 
-``` dotenv
-# Safe default: read-only demo behaviour
-DEMO_MODE=true
+| Variable | Purpose |
+|---|---|
+| <code>DEMO_MODE</code> | Keep <code>true</code> for read-only mode; set <code>false</code> to register write-capable development routes |
+| <code>STOCK_SCANNER_DATA_TOKEN</code> | GitHub token for the private data repository; required for data access |
+| <code>FRONTEND_ORIGINS</code> | Comma-separated allowed frontend origins; local Vite default is <code>http://localhost:5173</code> |
+| <code>GEMINI_API_KEY</code> | Required for the Gemini-backed conversational research router |
+| <code>RESEARCH_AGENT_PROVIDER</code> | Provider for the research agent: <code>ollama</code>, <code>openai</code> or <code>gemini</code> |
+| <code>RESEARCH_AGENT_MODEL</code> | Optional model override for the configured research-agent provider |
+| <code>OPENAI_API_KEY</code> | Required when the research-agent provider is configured to use OpenAI |
+| <code>SUPABASE_URL</code> | Supabase project URL for persistent assistant and campaign workflows |
+| <code>SUPABASE_SERVICE_ROLE_KEY</code> | Server-side Supabase credential; never expose it in frontend code |
+| <code>TRADING_EXECUTION_MODE</code> | Defaults to <code>paper</code> for the optional broker integration |
+| <code>ENABLE_LIVE_TRADING</code> | Must be explicitly enabled for live broker execution; disabled by default |
+| <code>LANGSMITH_TRACING</code> | Optional observability setting; disabled by default in the example configuration |
 
-# GitHub access to the private STOCK_SCANNER_DATA repository
-STOCK_SCANNER_DATA_TOKEN=replace_with_your_github_token
+The assistant's conversational router currently uses Gemini and therefore requires <code>GEMINI_API_KEY</code>. The separate research-agent proposal module supports Ollama, OpenAI and Gemini. External integrations require their own credentials and configuration.
 
-# Allowed frontend origin(s), comma-separated
-FRONTEND_ORIGINS=http://localhost:5173
-```
+### 4. Start the backend
 
-The token must have access to the private data repository. Read access
-is needed for historical data retrieval. Write-capable experiment and
-strategy operations require the relevant contents-write permission as
-well.
+From the repository root:
 
-Never paste a real token into source code, screenshots, logs, public
-issues or a committed `.env` file.
-
-------------------------------------------------------------------------
-
-## Running the application
-
-### Start the backend
-
-From the project root:
-
-``` bash
+~~~bash
 uvicorn api.main:app --reload --host 127.0.0.1 --port 8000
-```
+~~~
 
-Backend root:
-
-``` text
-http://127.0.0.1:8000/
-```
-
-Health check:
-
-``` text
-http://127.0.0.1:8000/health
-```
-
-FastAPI interactive API documentation:
-
-``` text
-http://127.0.0.1:8000/docs
-```
-
-### Start the frontend
+### 5. Start the frontend
 
 In a second terminal:
 
-``` bash
+~~~bash
 cd frontend
 npm run dev
-```
+~~~
 
-Open the Vite URL printed in the terminal, normally:
+Open **http://localhost:5173**. The Vite development proxy forwards API requests to the local FastAPI backend.
 
-``` text
-http://localhost:5173
-```
-
-### Demo Mode and Development Mode
-
-The backend defaults to `DEMO_MODE=true`.
-
-**Demo Mode**
-
--   Read-only API behaviour.
--   Non-GET/HEAD/OPTIONS requests are rejected.
--   Research execution, persistent writes, LLM-backed routes and broker
-    execution routers are not registered.
--   Intended for safe demonstration of the read-only application
-    surface.
-
-**Development Mode**
-
-To enable research execution and the write-capable integration routers,
-explicitly set:
-
-``` dotenv
-DEMO_MODE=false
-```
-
-Restart the backend after changing the environment.
-
-Development Mode exposes additional routes and integrations. Use it only
-in a trusted local environment after reviewing the relevant credentials
-and execution safeguards. Do not expose an unprotected development
-server to the public internet.
-
-------------------------------------------------------------------------
-
-## Environment configuration
-
-  ------------------------------------------------------------------------------
-  Variable                     Purpose                 Required
-  ---------------------------- ----------------------- -------------------------
-  `DEMO_MODE`                  Controls read-only Demo No
-                               Mode versus Development 
-                               Mode; defaults to       
-                               `true`                  
-
-  `STOCK_SCANNER_DATA_TOKEN`   GitHub access to the    Required for private
-                               private data repository repository access
-                               and write-capable       
-                               research storage        
-
-  `FRONTEND_ORIGINS`           Comma-separated allowed No; defaults to
-                               frontend origins for    `http://localhost:5173`
-                               CORS                    
-  ------------------------------------------------------------------------------
-
-Optional AI, broker or other integration modules may require additional
-environment variables. Configure those only after checking the relevant
-module's implementation. Do not assume that installing a dependency
-alone activates an integration.
-
-------------------------------------------------------------------------
-
-## API overview
-
-The following routes are visible in the FastAPI application. Additional
-write-capable routes are registered only outside Demo Mode.
-
-  ----------------------------------------------------------------------------------
-  Method                  Endpoint                           Purpose
-  ----------------------- ---------------------------------- -----------------------
-  `GET`                   `/`                                Application name,
-                                                             version and current
-                                                             mode
-
-  `GET`                   `/health`                          Backend and
-                                                             data-repository health
-
-  `GET`                   `/data/dates`                      Available historical
-                                                             data dates
-
-  `GET`                   `/data/bhavcopy`                   Retrieve bhavcopy rows
-                                                             for a date range
-
-  `GET`                   `/research/features`               Retrieve the research
-                                                             feature registry
-
-  `GET`                   `/research/universe`               Retrieve
-                                                             research-universe
-                                                             metadata
-
-  `GET`                   `/research/dataset-info`           Dataset information for
-                                                             a requested date range
-
-  `GET`                   `/research/jobs/{job_id}`          Retrieve research job
-                                                             status and result
-
-  `GET`                   `/research/jobs/{job_id}/stream`   Stream job progress
-                                                             using SSE
-  ----------------------------------------------------------------------------------
-
-In Development Mode, the research execution endpoint is registered:
-
-  Method   Endpoint          Purpose
-  -------- ----------------- ----------------------------------
-  `POST`   `/research/run`   Submit a background research run
-
-Experiment, strategy, research-agent and execution routes are
-conditionally registered in Development Mode. Their exact request
-schemas should be inspected through `/docs` for the running version.
-
-------------------------------------------------------------------------
+For the complete research and AI workflow, use <code>DEMO_MODE=false</code> only in a trusted local environment with the required credentials configured. Restart the backend after changing environment variables.
 
 ## Testing
 
-The project uses pytest.
+The project uses pytest. From the repository root:
 
-Run the complete test suite from the repository root:
-
-``` bash
+~~~bash
 pytest -q
-```
+~~~
 
-Run the temporal-evaluation tests specifically:
+The test suite includes coverage for areas such as:
 
-``` bash
-pytest tests/test_temporal_evaluation.py -q
-```
+- Temporal evaluation, strict stage boundaries, missing symbol sessions and future-data invariance.
+- Transaction-cost calculations.
+- Date-stratified random baselines and multiple-testing corrections.
+- Feature and research-request validation.
+- Research-universe selection and resolution.
+- LangGraph design flow, intent routing and assistant conversation behaviour.
+- Recovery behaviour for eligible interrupted research runs.
+- External-service integration checks.
 
-The temporal test module covers important behaviours such as:
+A passing test suite verifies the behaviours exercised by those tests; it does not establish data completeness or strategy profitability.
 
--   Signal-date entry proxy and subsequent-session horizons
--   Strict stage-boundary eligibility
--   Independent horizon eligibility
--   Missing symbol sessions
--   Entry/outcome chronological ordering
--   Future-data invariance for prior feature values and signals
--   Feature warm-up behaviour
--   Benchmark alignment to the stock's actual outcome date
--   Evaluation on later date ranges without a hard-coded historical
-    cutoff
+## API and application entry points
 
-A passing test suite verifies the behaviours covered by those tests; it
-does not prove that every data source is complete or that a strategy is
-profitable.
+When the backend is running, use the FastAPI interactive documentation at **http://localhost:8000/docs** to inspect the routes registered for the selected application mode.
 
-------------------------------------------------------------------------
+The read-only surface includes system health, market overview, available data, feature registry, research-universe metadata and dataset information. Research execution, experiment/strategy writes, AI assistant, campaign and broker routes are conditionally registered outside Demo Mode.
 
 ## Important assumptions and limitations
 
-A research tool should make its limitations visible. The following are
-material limitations of the current implementation.
+These limitations are material to interpreting the output and are intentionally documented.
 
-### 1. Close-price entry is a proxy
-
-Signals are evaluated using the signal-date close as the entry-price
-proxy. If the signal requires the completed closing price, the same
-closing price may not be executable after the signal is known. Results
-should not be described as live-executable returns.
-
-### 2. Slippage is assumed
-
-The default slippage is an explicit basis-point assumption per side. It
-is not estimated from historical bid--ask spreads, order-book depth,
-market impact or actual broker fills. Results can change materially
-under different assumptions.
-
-### 3. Transaction-cost schedule is an estimate
-
-The model includes the listed statutory and assumed charges but excludes
-certain charges and broker-specific rounding/minimums. Users should
-update the cost assumptions for the relevant broker, product and
-applicable fee schedule before relying on net-return estimates.
-
-### 4. Random-baseline p-values are nominal
-
-The date-stratified baseline preserves signal counts per date, but does
-not fully correct for serial dependence, overlapping outcomes,
-cross-security dependence or repeated experimentation.
-
-### 5. Multiple-testing scope is limited
-
-Bonferroni and Benjamini--Hochberg corrections are applied across valid
-horizons within one run and one stage. They do not account for all
-strategies, parameters and experiments tried over time.
-
-### 6. Universe history is imperfect
-
-The point-in-time all-stocks universe is derived from archived EQ-series
-bhavcopy observations. It is a historical-tradability proxy, not an
-official listing/delisting master. Missing historical files or symbol
-records can affect results.
-
-Current-snapshot universes can introduce survivorship bias when used for
-historical research. Historical sector and index membership are not yet
-available through the point-in-time mechanism.
-
-### 7. Data completeness remains important
-
-Session-coverage validation can detect missing whole trading sessions
-relative to the benchmark. It cannot independently establish that every
-symbol's record is present and correct on every date.
-
-### 8. Historical relationships may not persist
-
-Market structure, liquidity, fees, regulations and participant behaviour
-change. A historical pattern may disappear or reverse. Validation and
-holdout periods reduce some forms of overfitting risk but cannot
-eliminate them.
-
-### 9. Portfolio-level constraints are not fully modelled
-
-Signal-level returns and date-stratified random selections do not by
-themselves constitute a complete portfolio backtest. Capital allocation,
-concurrent positions, cash availability, position sizing, liquidity
-limits, order execution, partial fills and portfolio drawdown need
-separate modelling before a strategy can be treated as deployable.
-
-### 10. Background job storage is in memory
-
-The current research job store is process-local and in-memory. Job state
-is not a durable distributed queue and can be lost when the API process
-restarts. It is suitable for the current application workflow, not a
-claim of production-grade job orchestration.
-
-------------------------------------------------------------------------
+1. **Close-price entry is a proxy.** The signal-date close may not be executable after the completed close is observed. The current model does not simulate next-session opening execution.
+2. **Slippage is assumed.** The cost model does not estimate slippage from historical bid-ask spreads, order-book depth, market impact or broker fills.
+3. **Transaction charges are estimates.** Broker-specific charges, rounding, minimum fees and applicable fee schedules may differ.
+4. **Random-baseline p-values are nominal.** Serial dependence, overlapping outcomes and cross-security dependence are not fully corrected.
+5. **Multiple-testing scope is limited.** Adjustments are applied to the defined family of valid horizons within a run and stage, not every experiment attempted over time.
+6. **Universe history is imperfect.** Point-in-time all-stocks membership is derived from archived EQ-series observations and is a historical-tradability proxy, not an official listing/delisting master. Historical sector classifications and historical index membership are not available through this mechanism.
+7. **Data completeness matters.** Session-coverage checks can identify missing whole trading sessions but cannot independently prove that every security record is present and correct.
+8. **Historical relationships may not persist.** Market structure, liquidity, costs, regulations and participant behaviour change.
+9. **Portfolio constraints are not fully simulated.** Signal-level returns do not constitute a complete portfolio backtest with capital allocation, position sizing, concurrent positions, liquidity limits, partial fills and portfolio drawdown.
+10. **Research job state is process-local.** The current background job store is in memory and is not a durable distributed queue.
+11. **No performance claim is made.** A documented, reproducible case study with independently reviewed development, validation and holdout findings is not currently published in this repository.
 
 ## Security and safe operation
 
--   Keep `.env` files and tokens out of version control.
--   The repository `.gitignore` excludes `.env` and common local
-    build/cache outputs.
--   Demo Mode is enabled by default and rejects write requests.
--   Write-capable, LLM and broker-related routers are conditionally
-    registered outside Demo Mode.
--   Keep Development Mode on localhost unless authentication, network
-    controls and deployment security have been added.
--   Use a token with the minimum permissions needed for the task.
--   Do not enable broker execution with real funds as part of a
-    demonstration.
--   Review all integration-specific safeguards and configuration before
-    enabling external actions.
+- Keep <code>.env</code>, API keys and tokens out of version control.
+- Use a token with only the permissions required for the task.
+- Keep the Supabase service-role key on the backend; never put it in frontend configuration.
+- Demo Mode is enabled by default and rejects write requests.
+- Run Development Mode only in a trusted environment with appropriate access and network controls.
+- The optional broker integration defaults to paper mode. Live trading is disabled unless explicitly enabled.
+- Do not enable live broker execution for a demonstration or expose an unprotected execution endpoint.
 
-------------------------------------------------------------------------
+## What this project demonstrates
 
-## Disclaimer
+This project brings together several areas that are often shown separately:
 
-Stock Scanner is an independent software and research project. It is
-intended for educational, analytical and experimental use.
+- Quantitative reasoning: hypothesis formulation, chronological evaluation, benchmark-relative returns and statistical safeguards.
+- Applied statistics: sampling baselines, p-values, multiple-testing adjustments and interpretation of uncertainty.
+- AI engineering: LLM provider abstraction, LangGraph workflow orchestration, structured outputs and deterministic guardrails.
+- Backend engineering: API design, request validation, background execution, progress streaming and persistence.
+- Full-stack delivery: React interface, API integration, experiment views and Dockerized deployment.
+- Research governance: approval boundaries, evidence-aware follow-ups, holdout protection and bounded experiment campaigns.
 
-Historical backtests and statistical tests are sensitive to data
-quality, assumptions, selection effects and repeated experimentation.
-Neither positive historical returns nor statistical significance
-guarantees future performance. The application does not provide
-investment advice, recommendations, or assurances of profit.
+### Resume-ready project description
 
-Users are responsible for independently validating data, assumptions,
-costs, execution feasibility, regulatory requirements and risks before
-making any financial decision.
+**Stock Scanner — AI-Assisted NSE Equity Research Platform**
+
+- Built a configurable NSE equity research platform using FastAPI, React and Python, with feature-based signal construction and chronological development, validation and final-holdout evaluation.
+- Implemented research-quality controls including estimated transaction costs, date-stratified random baselines, Bonferroni and Benjamini–Hochberg p-value adjustments, benchmark alignment and market-regime diagnostics.
+- Integrated a LangGraph-based AI research workflow with structured experiment proposals, deterministic Pydantic validation, guardrails, approval controls and evidence-based follow-up campaigns.
+- Containerized the application using Docker Compose, with a multi-stage React build, Nginx reverse proxy and FastAPI backend.
+
+---
+
+**Disclaimer:** Stock Scanner is an independent software and research project for educational, analytical and experimental use. Historical backtests are sensitive to data quality, assumptions, selection effects and repeated experimentation. They do not guarantee future results and are not investment advice or a recommendation to buy or sell securities.
