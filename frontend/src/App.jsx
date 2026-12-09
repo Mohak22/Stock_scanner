@@ -1,7 +1,7 @@
 
 import { useEffect, useState } from 'react'
 import './App.css'
-
+import { API_BASE_URL } from './api/config'
 import Sidebar from './components/Sidebar'
 import TopBar from './components/TopBar'
 
@@ -15,9 +15,6 @@ import StrategyLibrary from './components/strategies/StrategyLibrary'
 import StrategyDetail from './components/strategies/StrategyDetail'
 
 import LiveTrading from './components/LiveTrading'
-
-const API_BASE_URL =
-    import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000'
 
 function App() {
     const [activePage, setActivePage] =

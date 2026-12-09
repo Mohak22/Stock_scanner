@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import ExperimentFilters from './ExperimentFilters'
 import ExperimentTable from './ExperimentTable'
 
-const API_BASE = 'http://127.0.0.1:8000'
+import { API_BASE_URL } from '../../api/config'
 
 function formatNumber(value, digits = 2) {
     if (

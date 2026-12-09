@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-const API_BASE = 'http://127.0.0.1:8000'
+import { API_BASE_URL } from '../../api/config'
 
 function formatDate(value) {
     if (!value) {

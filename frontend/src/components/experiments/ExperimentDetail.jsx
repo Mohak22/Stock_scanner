@@ -3,7 +3,7 @@ import ExperimentStatus from './ExperimentStatus'
 import ExperimentConfig from './ExperimentConfig'
 import ExperimentPerformance from './ExperimentPerformance'
 
-const API_BASE = 'http://127.0.0.1:8000'
+import { API_BASE_URL } from '../../api/config'
 
 function formatDate(value) {
     if (!value) {
