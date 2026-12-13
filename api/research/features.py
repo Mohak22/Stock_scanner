@@ -211,6 +211,46 @@ _FEATURE_METADATA = {
     "high": {"description":"Highest traded price.","data_dependencies":["HIGH"],"column_template":"HIGH"},
     "low": {"description":"Lowest traded price.","data_dependencies":["LOW"],"column_template":"LOW"},
     "close": {"description":"Closing traded price.","data_dependencies":["CLOSE"],"column_template":"CLOSE"},
+    "upper_wick": {
+    "description": "Absolute distance between the day's high and the higher of open or close.",
+    "data_dependencies": ["OPEN", "HIGH", "CLOSE"],
+    "column_template": "UPPER_WICK",
+},
+"lower_wick": {
+    "description": "Absolute distance between the day's low and the lower of open or close.",
+    "data_dependencies": ["OPEN", "LOW", "CLOSE"],
+    "column_template": "LOWER_WICK",
+},
+"candle_range": {
+    "description": "Difference between the day's high and low.",
+    "data_dependencies": ["HIGH", "LOW"],
+    "column_template": "CANDLE_RANGE",
+},
+"body": {
+    "description": "Absolute difference between open and close.",
+    "data_dependencies": ["OPEN", "CLOSE"],
+    "column_template": "BODY",
+},
+"upper_wick_pct": {
+    "description": "Upper wick as a percentage of total candle range.",
+    "data_dependencies": ["OPEN", "HIGH", "LOW", "CLOSE"],
+    "column_template": "UPPER_WICK_PCT",
+},
+"lower_wick_pct": {
+    "description": "Lower wick as a percentage of total candle range.",
+    "data_dependencies": ["OPEN", "HIGH", "LOW", "CLOSE"],
+    "column_template": "LOWER_WICK_PCT",
+},
+"body_pct": {
+    "description": "Absolute candle body as a percentage of total candle range.",
+    "data_dependencies": ["OPEN", "HIGH", "LOW", "CLOSE"],
+    "column_template": "BODY_PCT",
+},
+"close_position": {
+    "description": "Closing position within the day's range, calculated as ((CLOSE - LOW) / (HIGH - LOW)) * 100. Scale: 0 to 100.",
+    "data_dependencies": ["OPEN", "HIGH", "LOW", "CLOSE"],
+    "column_template": "CLOSE_POSITION",
+},
     "volume": {"description":"Total traded quantity.","data_dependencies":["TOTTRDQTY"],"column_template":"VOLUME"},
     "delivery_percentage": {"description":"Delivered quantity as a percentage of traded quantity.","data_dependencies":["DELIV_PER"],"column_template":"DELIVERY_PERCENTAGE"},
     "rsi": {"description":"Relative Strength Index from closing prices.","data_dependencies":["CLOSE"],"column_template":"RSI_{period}"},

@@ -91,6 +91,38 @@ def calculate_features(
     # PRICE ACTION / CANDLE FEATURES
     # ----------------------------------------------------------
 
+    candle_features = {
+        "upper_wick",
+        "lower_wick",
+        "candle_range",
+        "body",
+        "upper_wick_pct",
+        "lower_wick_pct",
+        "body_pct",
+        "close_position",
+    }
+
+    requested_candle_features = {
+        str(feature["type"]).lower()
+        for feature in features
+    } & candle_features
+
+    if requested_candle_features:
+        required_ohlc = {"OPEN", "HIGH", "LOW", "CLOSE"}
+        missing_ohlc = required_ohlc - set(result.columns)
+
+        if missing_ohlc:
+            raise ValueError(
+                f"Candle features require OHLC columns: "
+                f"{sorted(missing_ohlc)}"
+            )
+
+        for column in required_ohlc:
+            result[column] = pd.to_numeric(
+                result[column],
+                errors="coerce",
+            )
+            
     if any(
         feature["type"].lower()
         in {
@@ -310,6 +342,20 @@ def calculate_features(
                     )
                 )
             )
+
+        elif feature_type in {
+            "upper_wick",
+            "lower_wick",
+            "candle_range",
+            "body",
+            "upper_wick_pct",
+            "lower_wick_pct",
+            "body_pct",
+            "close_position",
+        }:
+            # These columns were calculated in the
+            # PRICE ACTION / CANDLE FEATURES section above.
+            continue
 
         else:
             raise ValueError(

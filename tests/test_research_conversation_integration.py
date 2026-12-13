@@ -10,9 +10,11 @@ from uuid import UUID
 
 import pytest
 from fastapi import HTTPException
+import sys
+from types import ModuleType, SimpleNamespace
 
 from api.research_assistant import conversation
-
+from api.research_campaigns import service as campaign_service
 
 SESSION_ID = UUID("11111111-1111-4111-8111-111111111111")
 MESSAGE_ID = "test-message-001"
@@ -1000,3 +1002,267 @@ def test_proposal_rpc_reuses_existing_proposal_for_same_message_id(
     assert len(db.tables["agent_runs"]) == 1
     assert len(db.tables["research_ledger"]) == 1
     assert len(db.rpc_calls) == 2
+
+
+def install_fake_gemini(monkeypatch, responses):
+    """Install a fake Gemini client for router unit tests."""
+
+    calls = []
+
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            calls.append(kwargs)
+
+            if not responses:
+                raise AssertionError("No fake Gemini response configured.")
+
+            return responses.pop(0)
+
+    class FakeClient:
+        def __init__(self, api_key):
+            self.models = FakeModels()
+
+    google_module = ModuleType("google")
+    genai_module = ModuleType("google.genai")
+
+    genai_module.Client = FakeClient
+    genai_module.types = SimpleNamespace(
+        GenerateContentConfig=lambda **kwargs: kwargs
+    )
+    google_module.genai = genai_module
+
+    monkeypatch.setitem(sys.modules, "google", google_module)
+    monkeypatch.setitem(sys.modules, "google.genai", genai_module)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-api-key")
+
+    return calls
+
+def valid_router_response():
+    return SimpleNamespace(
+        text=(
+            '{"intent":"research_question",'
+            '"response":"This is a valid research explanation.",'
+            '"needs_follow_up":false,'
+            '"follow_up_question":"",'
+            '"research_question":"",'
+            '"hypothesis":"",'
+            '"research_action":null,'
+            '"referenced_experiment_id":null}'
+        ),
+        usage_metadata=SimpleNamespace(
+            prompt_token_count=100,
+            candidates_token_count=50,
+            total_token_count=150,
+        ),
+    )
+
+def test_research_router_retries_after_malformed_json(monkeypatch):
+    malformed = SimpleNamespace(
+        text='{"intent":"research_question","response":"Incomplete',
+        usage_metadata=None,
+    )
+
+    calls = install_fake_gemini(
+        monkeypatch,
+        [malformed, valid_router_response()],
+    )
+
+    result, usage = conversation._call_research_router(
+        messages=[],
+        latest_user_message="Explain hypothesis testing.",
+    )
+
+    assert len(calls) == 2
+    assert result["intent"] == "research_question"
+    assert result["response"] == (
+        "This is a valid research explanation."
+    )
+    assert usage["provider"] == "gemini"
+    assert usage["total_tokens"] == 150
+
+    # The retry should allow a larger output budget.
+    assert (
+        calls[1]["config"]["max_output_tokens"]
+        >= calls[0]["config"]["max_output_tokens"]
+    )
+
+def test_research_router_fails_cleanly_after_two_invalid_responses(
+    monkeypatch,
+):
+    invalid_responses = [
+        SimpleNamespace(text='{"intent":', usage_metadata=None),
+        SimpleNamespace(text='{"response":"still incomplete', usage_metadata=None),
+    ]
+
+    calls = install_fake_gemini(monkeypatch, invalid_responses)
+
+    with pytest.raises(
+        RuntimeError,
+        match="invalid or incomplete response after retry",
+    ):
+        conversation._call_research_router(
+            messages=[],
+            latest_user_message="Explain hypothesis testing.",
+        )
+
+    assert len(calls) == 2
+
+def test_research_router_accepts_valid_json_without_retry(monkeypatch):
+    calls = install_fake_gemini(
+        monkeypatch,
+        [valid_router_response()],
+    )
+
+    result, usage = conversation._call_research_router(
+        messages=[],
+        latest_user_message="Explain hypothesis testing.",
+    )
+
+    assert len(calls) == 1
+    assert result["intent"] == "research_question"
+    assert result["response"]
+    assert usage["provider"] == "gemini"
+    
+    
+FAMILY_ID = "hf_test_same_family"
+
+def test_new_campaign_uses_next_family_trial_number(
+    fake_environment,
+    monkeypatch,
+):
+    db = fake_environment
+
+    monkeypatch.setattr(
+        campaign_service,
+        "resolve_hypothesis_family",
+        lambda request: FAMILY_ID,
+    )
+    monkeypatch.setattr(
+        campaign_service,
+        "research_request_hash",
+        lambda request: "request-hash-test",
+    )
+
+    # Another proposal already occupies trial 1 in this family.
+    db.seed(
+        "research_ledger",
+        [{
+            "id": "ledger-previous",
+            "session_id": str(SESSION_ID),
+            "hypothesis_family": FAMILY_ID,
+            "trial_number": 1,
+        }],
+    )
+
+    # This is a new proposal with no campaign yet.
+    db.seed(
+        "research_ledger",
+        [{
+            "id": "ledger-new",
+            "session_id": str(SESSION_ID),
+            "hypothesis_family": None,
+            "trial_number": None,
+        }],
+    )
+
+    campaign = campaign_service.create_campaign_for_proposal(
+        db=db,
+        session_id=SESSION_ID,
+        ledger_id="ledger-new",
+        run_id="run-new",
+        mode="semi_auto",
+        research_request_data=valid_request(),
+    )
+
+    assert campaign["id"] == "campaign-test-001"
+
+    new_ledger = next(
+        row
+        for row in db.tables["research_ledger"]
+        if row["id"] == "ledger-new"
+    )
+
+    assert new_ledger["trial_number"] == 2
+    assert new_ledger["hypothesis_family"] == FAMILY_ID
+    assert new_ledger["campaign_id"] == campaign["id"]
+
+def test_existing_campaign_retry_repairs_missing_ledger_link(
+    fake_environment,
+    monkeypatch,
+):
+    db = fake_environment
+
+    monkeypatch.setattr(
+        campaign_service,
+        "resolve_hypothesis_family",
+        lambda request: FAMILY_ID,
+    )
+    monkeypatch.setattr(
+        campaign_service,
+        "research_request_hash",
+        lambda request: "request-hash-test",
+    )
+
+    # Simulate an earlier attempt that created the campaign but
+    # failed before linking its ledger entry.
+    db.seed(
+        "research_campaigns",
+        [{
+            "id": "campaign-existing",
+            "session_id": str(SESSION_ID),
+            "hypothesis_family": FAMILY_ID,
+            "mode": "semi_auto",
+            "status": "awaiting_approval",
+            "metadata": {
+                "initial_ledger_id": "ledger-retry",
+                "initial_run_id": "run-retry",
+            },
+            "experiment_ledger_ids": ["ledger-retry"],
+            "current_ledger_id": "ledger-retry",
+            "current_iteration": 1,
+        }],
+    )
+
+    db.seed(
+        "research_ledger",
+        [{
+            "id": "ledger-previous",
+            "session_id": str(SESSION_ID),
+            "hypothesis_family": FAMILY_ID,
+            "trial_number": 1,
+        }],
+    )
+
+    db.seed(
+        "research_ledger",
+        [{
+            "id": "ledger-retry",
+            "session_id": str(SESSION_ID),
+            "hypothesis_family": None,
+            "trial_number": None,
+        }],
+    )
+
+    campaign = campaign_service.create_campaign_for_proposal(
+        db=db,
+        session_id=SESSION_ID,
+        ledger_id="ledger-retry",
+        run_id="run-retry",
+        mode="semi_auto",
+        research_request_data=valid_request(),
+    )
+
+    assert campaign["id"] == "campaign-existing"
+
+    retry_ledger = next(
+        row
+        for row in db.tables["research_ledger"]
+        if row["id"] == "ledger-retry"
+    )
+
+    assert retry_ledger["campaign_id"] == "campaign-existing"
+    assert retry_ledger["trial_number"] == 2
+    assert retry_ledger["hypothesis_family"] == FAMILY_ID
+
+    # Recovery must not create a second campaign.
+    assert len(db.tables["research_campaigns"]) == 1

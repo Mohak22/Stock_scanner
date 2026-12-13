@@ -40,6 +40,25 @@ def _first_row(response: Any) -> dict:
     return rows[0]
 
 
+def _next_family_trial_number(db: Any, family: str) -> int:
+    """Return the next trial number within a hypothesis family."""
+
+    response = (
+        db.table("research_ledger")
+        .select("trial_number")
+        .eq("hypothesis_family", family)
+        .order("trial_number", desc=True)
+        .limit(1)
+        .execute()
+    )
+
+    rows = _rows(response)
+    if not rows or rows[0].get("trial_number") is None:
+        return 1
+
+    return int(rows[0]["trial_number"]) + 1
+
+
 def get_campaign(db: Any, campaign_id: str | UUID) -> dict:
     """Return one campaign or raise LookupError."""
 
@@ -94,16 +113,7 @@ def create_campaign_for_proposal(
     mode: str,
     research_request_data: dict,
 ) -> dict:
-    """
-    Create or retrieve the campaign associated with an initial proposal.
-
-    This function does not approve or execute the proposal.
-    Human approval remains a separate operation.
-
-    Auto and semi-auto campaigns both have a hard maximum of three
-    experiments. The approval policy differs by mode and is enforced
-    by the campaign workflow, not by this persistence helper.
-    """
+    """Create or recover the campaign associated with an initial proposal."""
 
     normalized_mode = str(mode).strip().lower()
 
@@ -112,80 +122,87 @@ def create_campaign_for_proposal(
             "Campaign mode must be either 'auto' or 'semi_auto'."
         )
 
-    existing = get_campaign_for_initial_ledger(db, ledger_id)
-    if existing:
-        if existing.get("mode") != normalized_mode:
+    research_request = ResearchRequest.model_validate(
+        research_request_data
+    )
+    family = resolve_hypothesis_family(research_request)
+    request_hash = research_request_hash(research_request)
+
+    # First recover an existing campaign. A previous attempt may have
+    # inserted the campaign but failed while linking the ledger.
+    campaign = get_campaign_for_initial_ledger(db, ledger_id)
+
+    if campaign:
+        if campaign.get("mode") != normalized_mode:
             raise ValueError(
                 "A campaign already exists for this proposal with "
                 "a different execution mode."
             )
-        return existing
+    else:
+        campaign = _first_row(
+            db.table("research_campaigns")
+            .insert({
+                "session_id": str(session_id),
+                "hypothesis_family": family,
+                "mode": normalized_mode,
+                "status": "awaiting_approval",
+                "max_experiments": MAX_CAMPAIGN_EXPERIMENTS,
+                "completed_experiments": 0,
+                "current_iteration": 1,
+                "experiment_ledger_ids": [str(ledger_id)],
+                "current_ledger_id": str(ledger_id),
+                "holdout_used": False,
+                "next_action": "awaiting_initial_approval",
+                "metadata": {
+                    "initial_ledger_id": str(ledger_id),
+                    "initial_run_id": str(run_id),
+                    "created_by": "research_cockpit",
+                    "schema_version": 1,
+                },
+                "created_at": _now(),
+                "updated_at": _now(),
+            })
+            .execute()
+        )
 
-    research_request = ResearchRequest.model_validate(
-        research_request_data
-    )
+    # Allocate a family-wide trial number. Retry a unique-key collision
+    # because another request may have claimed that number concurrently.
+    updated = None
 
-    family = resolve_hypothesis_family(research_request)
-    request_hash = research_request_hash(research_request)
+    for attempt in range(5):
+        trial_number = _next_family_trial_number(db, family)
 
-    campaign = _first_row(
-        db.table("research_campaigns")
-        .insert({
-            "session_id": str(session_id),
-            "hypothesis_family": family,
-            "mode": normalized_mode,
-            "status": "awaiting_approval",
-            "max_experiments": MAX_CAMPAIGN_EXPERIMENTS,
-            "completed_experiments": 0,
-            "current_iteration": 1,
-            "experiment_ledger_ids": [str(ledger_id)],
-            "current_ledger_id": str(ledger_id),
-            "holdout_used": False,
-            "next_action": "awaiting_initial_approval",
-            "metadata": {
-                "initial_ledger_id": str(ledger_id),
-                "initial_run_id": str(run_id),
-                "created_by": "research_cockpit",
-                "schema_version": 1,
-            },
-            "created_at": _now(),
-            "updated_at": _now(),
-        })
-        .execute()
-    )
+        try:
+            updated = (
+                db.table("research_ledger")
+                .update({
+                    "campaign_id": campaign["id"],
+                    "trial_number": trial_number,
+                    "hypothesis_family": family,
+                    "research_request_hash": request_hash,
+                    "updated_at": _now(),
+                })
+                .eq("id", str(ledger_id))
+                .eq("session_id", str(session_id))
+                .select("id")
+                .execute()
+            )
+            break
 
-    # Link the already-persisted proposal to the campaign.
-    # The campaign is not executable until the existing approval
-    # endpoint explicitly approves this ledger entry.
-    updated = (
-        db.table("research_ledger")
-        .update({
-            "campaign_id": campaign["id"],
-            "trial_number": 1,
-            "hypothesis_family": family,
-            "research_request_hash": request_hash,
-            "updated_at": _now(),
-        })
-        .eq("id", str(ledger_id))
-        .eq("session_id", str(session_id))
-        .select("id")
-        .execute()
-    )
+        except Exception as exc:
+            is_unique_conflict = (
+                getattr(exc, "code", None) == "23505"
+                or "23505" in str(exc)
+                or "uq_research_ledger_family_trial" in str(exc)
+            )
+
+            if not is_unique_conflict or attempt == 4:
+                raise
 
     if not _rows(updated):
-        # Do not silently leave an unlinked campaign behind.
-        db.table("research_campaigns").update({
-            "status": "failed",
-            "next_action": "manual_reconciliation_required",
-            "stop_reason": (
-                "The initial proposal could not be linked to its campaign."
-            ),
-            "updated_at": _now(),
-        }).eq("id", campaign["id"]).execute()
-
         raise RuntimeError(
-            "Campaign was created, but its initial ledger entry "
-            "could not be linked. Reconcile the campaign before retrying."
+            "The campaign exists, but its initial ledger entry "
+            "could not be linked. Retry after checking the ledger."
         )
 
     return campaign
@@ -288,7 +305,7 @@ def append_campaign_ledger(
         db.table("research_ledger")
         .update({
             "campaign_id": str(campaign_id),
-            "trial_number": trial_number,
+            "trial_number": _next_family_trial_number(db, family),
             "hypothesis_family": family,
             "research_request_hash": request_hash,
             "updated_at": _now(),

@@ -244,6 +244,101 @@ function AIResearchMark() {
 }
 
 
+function ResearchResults({ run }) {
+  const evidence = run?.output_data?.evidence
+
+  if (!evidence) return null
+
+  const stages = evidence.stages || {}
+
+  const availableStages = [
+    ['development', 'Development'],
+    ['validation', 'Validation'],
+    ['final_holdout', 'Final holdout'],
+  ]
+
+  const hasResults = availableStages.some(
+    ([key]) => stages[key] && typeof stages[key] === 'object'
+  )
+
+  return (
+    <section className="ai-research-results">
+      <h4>Experiment results and interpretation</h4>
+
+      {evidence.experiment_id && (
+        <p>
+          Experiment ID: <code>{evidence.experiment_id}</code>
+        </p>
+      )}
+
+      {evidence.commit_sha && (
+        <p>
+          Commit: <code>{evidence.commit_sha}</code>
+        </p>
+      )}
+
+      {evidence.interpretation ? (
+        <div className="ai-research-interpretation">
+          <h5>AI interpretation</h5>
+          <MarkdownMessage content={evidence.interpretation} />
+        </div>
+      ) : (
+        <p role="status">
+          No AI interpretation was saved for this execution.
+          The recorded metrics are still available below.
+        </p>
+      )}
+
+      {availableStages.map(([key, label]) => {
+        const stage = stages[key]
+
+        return (
+          <details key={key} className="ai-research-stage">
+            <summary>{label}</summary>
+
+            {stage ? (
+              <>
+                {['summary', 'performance', 'diagnostics',
+                  'random_baseline'].map((section) => (
+                    stage[section] != null && (
+                      <div key={section}>
+                        <h6>
+                          {section.replaceAll('_', ' ')}
+                        </h6>
+                        <pre>
+                          {JSON.stringify(stage[section], null, 2)}
+                        </pre>
+                      </div>
+                    )
+                  ))}
+
+                {stage.warnings?.length > 0 && (
+                  <>
+                    <h6>Warnings</h6>
+                    <ul>
+                      {stage.warnings.map((warning, index) => (
+                        <li key={index}>{String(warning)}</li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </>
+            ) : (
+              <p>Evidence for this stage was not supplied.</p>
+            )}
+          </details>
+        )
+      })}
+
+      {!hasResults && (
+        <p>No structured stage evidence was supplied.</p>
+      )}
+    </section>
+  )
+}
+
+
+
 function ProposalCard({
   message,
   busy,
@@ -565,22 +660,35 @@ function ProposalCard({
 
         <p>{lifecycle.description}</p>
 
-        {campaignMode === 'auto' && campaignProgress.status && (
+        {campaignId && (
           <div className="ai-campaign-lifecycle-details">
-            <span>
-              Campaign status: {campaignProgress.status}
-            </span>
+            <p>
+              Campaign status:{' '}
+              <strong>{campaignStatus || 'Refreshing status'}</strong>
+            </p>
 
-            {campaignProgress.campaignStage && (
-              <span>
-                Current stage: {campaignProgress.campaignStage}
-              </span>
+            {persisted?.campaign?.completed_experiments != null && (
+              <p>
+                Completed experiments:{' '}
+                {persisted.campaign.completed_experiments}/
+                {persisted.campaign.max_experiments}
+              </p>
             )}
 
-            {campaignProgress.nextAction && (
-              <span>
-                Next action: {campaignProgress.nextAction}
-              </span>
+            {(persisted?.campaign?.next_action ||
+              campaignProgress.nextAction) && (
+                <p>
+                  Next action:{' '}
+                  {persisted?.campaign?.next_action ||
+                    campaignProgress.nextAction}
+                </p>
+              )}
+
+            {persisted?.campaign?.stop_reason && (
+              <p>
+                Campaign explanation:{' '}
+                {persisted.campaign.stop_reason}
+              </p>
             )}
           </div>
         )}
@@ -1604,3 +1712,5 @@ export default function AIResearchAssistant() {
     </section>
   )
 }
+
+

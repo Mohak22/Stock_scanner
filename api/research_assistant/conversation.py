@@ -16,8 +16,6 @@ from typing import Literal
 import asyncio
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
-
-from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from api.integrations.supabase_client import get_supabase_client
@@ -408,22 +406,51 @@ Return valid JSON only. Do not use Markdown fences.
         + latest_user_message
     )
 
-    response = client.models.generate_content(
-        model=model,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            temperature=0.25,
-            max_output_tokens=_response_budget(latest_user_message),
-            response_mime_type="application/json",
-        ),
-    )
+    response = None
+    result = None
+    raw_text = None
 
-    raw_text = getattr(response, "text", None)
+    initial_budget = _response_budget(latest_user_message)
 
-    if not raw_text:
-        raise RuntimeError("The research assistant returned an empty response.")
+    for attempt in range(2):
+        output_budget = (
+            initial_budget
+            if attempt == 0
+            else max(2400, initial_budget * 2)
+        )
 
-    result = json.loads(raw_text)
+        response = client.models.generate_content(
+            model=model,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                temperature=0.1,
+                max_output_tokens=output_budget,
+                response_mime_type="application/json",
+            ),
+        )
+
+        raw_text = getattr(response, "text", None)
+
+        if not raw_text:
+            continue
+
+        try:
+            result = json.loads(raw_text)
+            break
+        except json.JSONDecodeError:
+            logger.warning(
+                "Research router returned invalid JSON "
+                "(attempt=%s, model=%s, output_chars=%s).",
+                attempt + 1,
+                model,
+                len(raw_text),
+            )
+
+    if not isinstance(result, dict):
+        raise RuntimeError(
+            "The research router returned an invalid or incomplete "
+            "response after retry. Please retry your message."
+        )
 
     intent = result.get("intent")
 
@@ -1054,3 +1081,64 @@ def chat_with_research_assistant(
                 ),
             },
         ) from exc
+
+
+@router.post("/sessions/{session_id}/chat/stream")
+async def stream_chat_with_research_assistant(
+    session_id: UUID,
+    request: ChatMessageRequest,
+):
+    """
+    SSE-compatible wrapper around the existing synchronous chat workflow.
+
+    The workflow runs once in a worker thread. Its completed response is
+    then delivered to the frontend through a completed SSE event.
+    """
+
+    async def event_stream():
+        # Tell the frontend that the request has started.
+        yield "event: started\ndata: {}\n\n"
+
+        try:
+            result = await asyncio.to_thread(
+                chat_with_research_assistant,
+                session_id,
+                request,
+            )
+
+            yield (
+                "event: completed\n"
+                f"data: {json.dumps(result, ensure_ascii=False, default=str)}\n\n"
+            )
+
+        except HTTPException as exc:
+            error_data = {"detail": exc.detail}
+
+            yield (
+                "event: error\n"
+                f"data: {json.dumps(error_data, ensure_ascii=False, default=str)}\n\n"
+            )
+
+        except Exception:
+            logger.exception("Streaming research chat failed.")
+
+            error_data = {
+                "detail": {
+                    "message": "The research assistant encountered an unexpected error."
+                }
+            }
+
+            yield (
+                "event: error\n"
+                f"data: {json.dumps(error_data, ensure_ascii=False)}\n\n"
+            )
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )

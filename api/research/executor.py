@@ -1750,17 +1750,29 @@ def execute_research(
         "research_config": {
             "research_schema_version": "2",
             "development_start":
-                request.development_start,
+                request.development_start.isoformat(),
             "development_end":
-                request.development_end,
-            "validation_start":
-                request.validation_start,
-            "validation_end":
-                request.validation_end,
-            "holdout_start":
-                request.holdout_start,
-            "holdout_end":
-                request.holdout_end,
+                request.development_end.isoformat(),
+            "validation_start": (
+                request.validation_start.isoformat()
+                if request.validation_start is not None
+                else None
+            ),
+            "validation_end": (
+                request.validation_end.isoformat()
+                if request.validation_end is not None
+                else None
+            ),
+            "holdout_start": (
+                request.holdout_start.isoformat()
+                if request.holdout_start is not None
+                else None
+            ),
+            "holdout_end": (
+                request.holdout_end.isoformat()
+                if request.holdout_end is not None
+                else None
+            ),
             "signal_timing":
                 request.signal_timing.model_dump(),
             "outcome_definition": (

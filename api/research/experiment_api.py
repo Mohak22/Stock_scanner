@@ -14,7 +14,7 @@ import os
 import re
 import urllib.error
 import urllib.request
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 from uuid import uuid4, UUID
 from zoneinfo import ZoneInfo
@@ -279,6 +279,7 @@ class GitHubStore:
                 document,
                 indent=2,
                 ensure_ascii=False,
+                default=_json_default,
             )
         except (TypeError, ValueError) as exc:
             raise RuntimeError(
@@ -385,6 +386,15 @@ def _is_github_not_found(exc: RuntimeError) -> bool:
     return "(404):" in str(exc)
 
 
+def _json_default(value: Any) -> Any:
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+
+    raise TypeError(
+        f"Object of type {type(value).__name__} "
+        f"is not JSON serializable"
+    )
+    
 # ======================================================================
 # HELPERS
 # ======================================================================

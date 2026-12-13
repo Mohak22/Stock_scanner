@@ -1078,3 +1078,107 @@
   width: 43px;
   height: 43px;
 }
+
+
+.ai-research-results {
+  margin-top: 16px;
+  padding: 14px;
+  border: 1px solid #24536a;
+  border-radius: 8px;
+  background: #071521;
+  color: #c9e1ed;
+}
+
+.ai-research-results-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ai-research-results h4,
+.ai-research-results h5,
+.ai-research-results h6 {
+  margin: 8px 0;
+  color: #9bdced;
+}
+
+.ai-research-results-heading h4 {
+  margin: 0;
+}
+
+.ai-research-results code {
+  overflow-wrap: anywhere;
+  color: #9bdced;
+}
+
+.ai-research-commit,
+.ai-research-interpretation-status {
+  color: #8ca9bb;
+  font-size: 11px;
+}
+
+.ai-research-interpretation {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid #24536a;
+  border-radius: 7px;
+  background: #0a1d2b;
+}
+
+.ai-research-interpretation h5 {
+  margin-top: 0;
+}
+
+.ai-research-stage-heading {
+  margin-top: 16px !important;
+}
+
+.ai-research-evidence-section {
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid #1c394c;
+  border-radius: 6px;
+  background: #091b29;
+}
+
+.ai-research-evidence-section summary {
+  cursor: pointer;
+  color: #c9e1ed;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.ai-research-evidence-section pre {
+  max-height: 360px;
+  overflow: auto;
+  padding: 10px;
+  border-radius: 5px;
+  background: #06111b;
+  color: #c5d8e3;
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ai-research-evidence-block {
+  margin-top: 10px;
+}
+
+.ai-research-evidence-block h6 {
+  text-transform: capitalize;
+}
+
+.ai-research-evidence-block ul {
+  padding-left: 20px;
+  color: #e8c98b;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.ai-research-stage-absent {
+  color: #8ca9bb;
+  font-size: 11px;
+}
