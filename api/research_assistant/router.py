@@ -1212,6 +1212,7 @@ def _process_campaign_after_completion(
                 "Your approval is required."
             ),
             "metadata": {
+                "workflow_status": "proposal_saved",
                 "campaign_id": campaign_id,
                 "ledger_id": persisted["ledger_id"],
                 "agent_run_id": persisted["agent_run_id"],

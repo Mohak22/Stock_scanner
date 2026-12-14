@@ -694,6 +694,10 @@ function ProposalCard({
         )}
       </div>
 
+      {runState === 'completed' && persisted?.run && (
+        <ResearchResults run={persisted.run} />
+      )}
+
       {shouldTrackRun && (
         <div className="ai-proposal-progress">
           <h4>Experiment execution</h4>
@@ -833,7 +837,13 @@ function ProposalCard({
         <button
           type="button"
           className="ai-proposal-refresh"
-          onClick={() => onRefresh(runId)}
+          onClick={async () => {
+            await onRefresh(runId)
+
+            if (sessionId) {
+              await onRefreshMessages(sessionId)
+            }
+          }}
           disabled={busy}
         >
           Refresh status
@@ -1275,13 +1285,15 @@ export default function AIResearchAssistant() {
     setActiveSessionId(sessionId)
   }
 
-  const latestAutoCampaignMessage = [...messages]
+  const latestCampaignProposal = [...messages]
     .reverse()
     .find(
       (message) =>
         message.role === 'assistant' &&
         message.metadata?.workflow_status === 'proposal_saved' &&
-        message.metadata?.campaign_mode === 'auto' &&
+        ['auto', 'semi_auto'].includes(
+          message.metadata?.campaign_mode
+        ) &&
         message.metadata?.campaign_id
     )
 
@@ -1606,7 +1618,7 @@ export default function AIResearchAssistant() {
                             sessionId={activeSessionId}
                             onRefreshMessages={loadMessages}
                             isLatestCampaignProposal={
-                              message.id === latestAutoCampaignMessage?.id
+                              message.id === latestCampaignProposal?.id
                             }
                             onApprove={handleApprove}
                             onReject={handleReject}
