@@ -461,6 +461,37 @@ def execute_research(
         for feature in request.features
     ]
 
+    # Standard diagnostic features.
+    # These do not change the strategy entry conditions.
+    diagnostic_features = [
+        {
+            "type": "rsi",
+            "parameters": {"period": 14},
+        },
+        {
+            "type": "relative_volume",
+            "parameters": {"period": 20},
+        },
+    ]
+
+    # Combine requested and diagnostic features without duplicates.
+    calculation_features = []
+    seen_features = set()
+
+    for feature in [*features, *diagnostic_features]:
+        parameters = dict(
+            feature.get("parameters") or {}
+        )
+
+        signature = (
+            str(feature.get("type", "")).lower(),
+            tuple(sorted(parameters.items())),
+        )
+
+        if signature not in seen_features:
+            seen_features.add(signature)
+            calculation_features.append(feature)
+            
     conditions = [
         condition.model_dump()
         for condition in request.entry_conditions
@@ -554,9 +585,7 @@ def execute_research(
 
     try:
         lookback_requirements = (
-            feature_lookback_requirements(
-                features
-            )
+            feature_lookback_requirements(calculation_features)
         )
     except (
         TypeError,
@@ -569,7 +598,7 @@ def execute_research(
 
     feature_periods = []
 
-    for feature in features:
+    for feature in calculation_features:
 
         parameters = dict(feature.get("parameters") or {})
         if feature.get("period") is not None and "period" not in parameters:
@@ -1106,7 +1135,7 @@ def execute_research(
             easing="ease_out",
             function=lambda: calculate_features(
                 dataframe=data,
-                features=features,
+                features=calculation_features,
             ),
         )
 
@@ -1506,7 +1535,7 @@ def execute_research(
             dataframe=split_data,
             signal_data=signal_data,
             horizons=horizons,
-            features=features,
+            features=calculation_features,
         )
         print(
             f"Research timing [{split_name}] "

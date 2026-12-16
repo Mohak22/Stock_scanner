@@ -244,6 +244,7 @@ function AIResearchMark() {
 }
 
 
+
 function ResearchResults({ run }) {
   const evidence = run?.output_data?.evidence
 
@@ -257,9 +258,77 @@ function ResearchResults({ run }) {
     ['final_holdout', 'Final holdout'],
   ]
 
+  const sections = [
+    ['summary', 'Summary'],
+    ['performance', 'Performance'],
+    ['diagnostics', 'Diagnostics'],
+    ['cost_analysis', 'Transaction cost analysis'],
+    ['random_baseline', 'Random baseline'],
+    ['survivorship_sensitivity', 'Concentration sensitivity'],
+    ['analysis', 'Feature and market-regime analysis'],
+  ]
+
   const hasResults = availableStages.some(
-    ([key]) => stages[key] && typeof stages[key] === 'object'
+    ([key]) =>
+      stages[key] &&
+      typeof stages[key] === 'object'
   )
+
+  const formatLabel = (key) =>
+    String(key)
+      .replaceAll('_', ' ')
+      .replace(/\b\w/g, (letter) => letter.toUpperCase())
+
+  const renderValue = (value, depth = 0) => {
+    if (value === null || value === undefined) {
+      return <span>Not available</span>
+    }
+
+    if (typeof value === 'boolean') {
+      return <span>{value ? 'Yes' : 'No'}</span>
+    }
+
+    if (Array.isArray(value)) {
+      if (!value.length) return <span>None recorded</span>
+
+      return (
+        <ul>
+          {value.map((item, index) => (
+            <li key={index}>
+              {renderValue(item, depth + 1)}
+            </li>
+          ))}
+        </ul>
+      )
+    }
+
+    if (typeof value === 'object') {
+      const entries = Object.entries(value)
+
+      if (!entries.length) return <span>None recorded</span>
+
+      if (depth >= 3) {
+        return (
+          <pre>
+            {JSON.stringify(value, null, 2)}
+          </pre>
+        )
+      }
+
+      return (
+        <dl className="ai-research-evidence-list">
+          {entries.map(([key, nestedValue]) => (
+            <div key={key}>
+              <dt>{formatLabel(key)}</dt>
+              <dd>{renderValue(nestedValue, depth + 1)}</dd>
+            </div>
+          ))}
+        </dl>
+      )
+    }
+
+    return <span>{String(value)}</span>
+  }
 
   return (
     <section className="ai-research-results">
@@ -284,8 +353,8 @@ function ResearchResults({ run }) {
         </div>
       ) : (
         <p role="status">
-          No AI interpretation was saved for this execution.
-          The recorded metrics are still available below.
+          AI interpretation is unavailable. The recorded
+          deterministic metrics remain available below.
         </p>
       )}
 
@@ -293,38 +362,43 @@ function ResearchResults({ run }) {
         const stage = stages[key]
 
         return (
-          <details key={key} className="ai-research-stage">
+          <details
+            key={key}
+            className="ai-research-stage"
+          >
             <summary>{label}</summary>
 
             {stage ? (
               <>
-                {['summary', 'performance', 'diagnostics',
-                  'random_baseline'].map((section) => (
-                    stage[section] != null && (
-                      <div key={section}>
-                        <h6>
-                          {section.replaceAll('_', ' ')}
-                        </h6>
-                        <pre>
-                          {JSON.stringify(stage[section], null, 2)}
-                        </pre>
-                      </div>
-                    )
-                  ))}
+                {sections.map(([section, title]) => {
+                  const value = stage[section]
+
+                  if (
+                    value === undefined ||
+                    value === null
+                  ) {
+                    return null
+                  }
+
+                  return (
+                    <details key={section}>
+                      <summary>{title}</summary>
+                      {renderValue(value)}
+                    </details>
+                  )
+                })}
 
                 {stage.warnings?.length > 0 && (
-                  <>
+                  <div>
                     <h6>Warnings</h6>
-                    <ul>
-                      {stage.warnings.map((warning, index) => (
-                        <li key={index}>{String(warning)}</li>
-                      ))}
-                    </ul>
-                  </>
+                    {renderValue(stage.warnings)}
+                  </div>
                 )}
               </>
             ) : (
-              <p>Evidence for this stage was not supplied.</p>
+              <p>
+                Evidence for this stage was not supplied.
+              </p>
             )}
           </details>
         )

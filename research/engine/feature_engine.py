@@ -61,6 +61,40 @@ def calculate_return_series(
     )
 
 
+def calculate_relative_volume(
+    volume: pd.Series,
+    period: int,
+) -> pd.Series:
+    """
+    Current session volume / average volume of prior sessions.
+
+    The current session is excluded from the baseline.
+    """
+
+    if period <= 0:
+        raise ValueError("period must be greater than zero.")
+
+    numeric_volume = pd.to_numeric(
+        volume,
+        errors="coerce",
+    )
+
+    previous_average = (
+        numeric_volume
+        .shift(1)
+        .rolling(
+            window=period,
+            min_periods=period,
+        )
+        .mean()
+    )
+
+    return (
+        numeric_volume
+        .div(previous_average.where(previous_average > 0))
+    )
+
+
 def calculate_features(
     dataframe: pd.DataFrame,
     features: list[dict]
@@ -289,6 +323,30 @@ def calculate_features(
                 )
             )
 
+        elif feature_type == "relative_volume":
+
+            if period is None:
+                raise ValueError(
+                    "Relative Volume requires a period."
+                )
+
+            if "TOTTRDQTY" not in result.columns:
+                raise ValueError(
+                    "TOTTRDQTY column is required "
+                    "for relative_volume."
+                )
+
+            result[f"RELATIVE_VOLUME_{period}"] = (
+                result
+                .groupby("SYMBOL")["TOTTRDQTY"]
+                .transform(
+                    lambda x: calculate_relative_volume(
+                        x,
+                        period,
+                    )
+                )
+            )
+            
         elif feature_type == "delivery_percentage":
 
             if "DELIV_PER" not in result.columns:

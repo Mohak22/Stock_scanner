@@ -313,3 +313,59 @@ def test_benchmark_aligns_to_actual_stock_outcome_date():
     assert row["EXCESS_RETURN_T1"] == pytest.approx(
         (110 / 100 - 1) * 100 - (220 / 200 - 1) * 100
     )
+
+def test_relative_volume_uses_only_previous_sessions():
+    from research.engine.feature_engine import calculate_relative_volume
+
+    volume = pd.Series([100, 100, 100, 200, 100])
+
+    result = calculate_relative_volume(
+        volume,
+        period=2,
+    )
+
+    assert pd.isna(result.iloc[0])
+    assert pd.isna(result.iloc[1])
+    assert result.iloc[2] == pytest.approx(1.0)
+    assert result.iloc[3] == pytest.approx(2.0)
+    assert result.iloc[4] == pytest.approx(2 / 3)
+
+
+def test_relative_volume_isolated_by_symbol():
+    data = pd.DataFrame({
+        "SYMBOL": ["A", "A", "A", "B", "B", "B"],
+        "TIMESTAMP": pd.date_range("2024-01-01", periods=3).tolist()
+                     + pd.date_range("2024-01-01", periods=3).tolist(),
+        "CLOSE": [100] * 6,
+        "TOTTRDQTY": [100, 100, 200, 1000, 1000, 500],
+    })
+
+    result = calculate_features(
+        data,
+        [{
+            "type": "relative_volume",
+            "parameters": {"period": 2},
+        }],
+    )
+
+    assert result.loc[2, "RELATIVE_VOLUME_2"] == pytest.approx(2.0)
+    assert result.loc[5, "RELATIVE_VOLUME_2"] == pytest.approx(0.5)
+
+
+def test_feature_column_resolution_supports_parameterized_features():
+    from research.engine.research_engine import _resolve_feature_column
+
+    data = pd.DataFrame({
+        "RSI_14": [30, 40],
+        "RELATIVE_VOLUME_20": [1.2, 1.5],
+    })
+
+    assert _resolve_feature_column(
+        data,
+        {"type": "rsi", "parameters": {"period": 14}},
+    ) == "RSI_14"
+
+    assert _resolve_feature_column(
+        data,
+        {"type": "relative_volume", "parameters": {"period": 20}},
+    ) == "RELATIVE_VOLUME_20"

@@ -665,8 +665,15 @@ def _mark_failed(
 # EVIDENCE COMPACTION AND INTERPRETATION
 # ============================================================
 
+
 def _compact_evidence(result: dict) -> dict:
-    """Prepare aggregate results for LLM interpretation."""
+    """
+    Prepare bounded, decision-relevant research evidence
+    for AI interpretation.
+
+    Deliberately excludes raw signal rows and per-stock
+    breakdowns to avoid oversized prompts.
+    """
 
     evidence = {}
 
@@ -675,20 +682,132 @@ def _compact_evidence(result: dict) -> dict:
         "validation",
         "final_holdout",
     ):
-
         stage_result = result.get(stage)
 
         if not isinstance(stage_result, dict):
             evidence[stage] = None
             continue
 
+        analysis = stage_result.get("analysis") or {}
+
+        # --------------------------------------------------
+        # Feature-level evidence
+        # --------------------------------------------------
+
+        compact_features = {}
+
+        by_feature = analysis.get("by_feature") or {}
+
+        for feature_name, feature_data in list(by_feature.items())[:12]:
+            if not isinstance(feature_data, dict):
+                continue
+
+            compact_buckets = {}
+
+            for bucket_name, bucket_data in (
+                feature_data.get("buckets") or {}
+            ).items():
+
+                if not isinstance(bucket_data, dict):
+                    continue
+
+                compact_buckets[str(bucket_name)] = {
+                    "signal_count": bucket_data.get("signal_count"),
+                    "feature_min": bucket_data.get("feature_min"),
+                    "feature_max": bucket_data.get("feature_max"),
+                    "performance": bucket_data.get("performance", {}),
+                }
+
+            compact_features[str(feature_name)] = {
+                "column": feature_data.get("column"),
+                "buckets": compact_buckets,
+            }
+
+        # --------------------------------------------------
+        # Market-regime evidence
+        # --------------------------------------------------
+
+        compact_regimes = {}
+
+        by_regime = analysis.get("by_market_regime") or {}
+
+        for regime in ("BULL", "NEUTRAL", "BEAR"):
+            regime_data = by_regime.get(regime)
+
+            if not isinstance(regime_data, dict):
+                continue
+
+            compact_regimes[regime] = {
+                "signal_count": regime_data.get("signal_count"),
+                "performance": regime_data.get("performance", {}),
+            }
+
+        # --------------------------------------------------
+        # Transaction-cost evidence
+        # --------------------------------------------------
+
+        cost_analysis = stage_result.get("cost_analysis") or {}
+
+        compact_costs = {
+            "model": cost_analysis.get("model"),
+            "assumptions": cost_analysis.get("assumptions", {}),
+            "effective_buy_cost_pct": cost_analysis.get(
+                "effective_buy_cost_pct"
+            ),
+            "effective_sell_cost_pct": cost_analysis.get(
+                "effective_sell_cost_pct"
+            ),
+            "excluded_costs": cost_analysis.get("excluded_costs", []),
+            "by_horizon": cost_analysis.get("by_horizon", {}),
+        }
+
+        # --------------------------------------------------
+        # Survivorship / concentration stress test
+        # --------------------------------------------------
+
+        sensitivity = (
+            stage_result.get("survivorship_sensitivity") or {}
+        )
+
+        compact_sensitivity = {
+            "method": sensitivity.get("method"),
+            "interpretation": sensitivity.get("interpretation"),
+            "top_fraction": sensitivity.get("top_fraction"),
+            "by_horizon": {},
+        }
+
+        for horizon, horizon_data in (
+            sensitivity.get("by_horizon") or {}
+        ).items():
+
+            if not isinstance(horizon_data, dict):
+                continue
+
+            compact_sensitivity["by_horizon"][horizon] = {
+                key: horizon_data.get(key)
+                for key in (
+                    "symbols_with_valid_outcomes",
+                    "excluded_top_symbols_count",
+                    "remaining_symbols_with_signals",
+                    "all_symbols_average_return",
+                    "remaining_average_return",
+                    "remaining_median_return",
+                    "remaining_observations",
+                )
+            }
+
         evidence[stage] = {
             "summary": stage_result.get("summary", {}),
             "performance": stage_result.get("performance", {}),
             "diagnostics": stage_result.get("diagnostics", {}),
+            "analysis": {
+                "by_feature": compact_features,
+                "by_market_regime": compact_regimes,
+            },
+            "cost_analysis": compact_costs,
+            "survivorship_sensitivity": compact_sensitivity,
             "random_baseline": stage_result.get(
-                "random_baseline",
-                {},
+                "random_baseline", {}
             ),
             "warnings": stage_result.get("warnings", []),
         }
@@ -713,9 +832,12 @@ def _compact_evidence(result: dict) -> dict:
     }
 
 
+
+
 def _interpret_evidence(
     evidence: dict,
 ) -> tuple[str, dict]:
+    """Interpret deterministic research evidence without inventing metrics."""
 
     import json
     import os
@@ -737,28 +859,128 @@ def _interpret_evidence(
 
     client = genai.Client(api_key=api_key)
 
+    evidence_json = json.dumps(
+        evidence,
+        default=str,
+        separators=(",", ":"),
+    )
+
     prompt = f"""
-You are interpreting results from a deterministic stock research engine.
+You are the quantitative research analyst for a stock research system.
 
-Rules:
-- Do not calculate or invent any metric.
-- Use only the supplied evidence.
-- Distinguish development, validation and final holdout.
-- Explicitly state when validation or holdout is absent.
-- Discuss transaction costs and random baseline only if evidence is supplied.
-- Do not call a strategy profitable or robust merely because a metric is positive.
-- Identify sample-size limitations and warnings when present.
-- If evidence is insufficient, say so.
-- Keep the interpretation concise and structured.
+The research engine has already calculated all metrics.
+Your role is to interpret the supplied evidence, not perform calculations.
 
-Return:
-1. What the experiment tested
-2. What the evidence shows
-3. What it does not establish
-4. Recommended next research step
+NON-NEGOTIABLE RULES
 
-Evidence:
-{json.dumps(evidence, default=str)[:18000]}
+1. Never invent, estimate, recalculate, or assume a metric.
+2. Use only values explicitly present in the supplied evidence.
+3. Do not confuse signal_count with independent observations or independent
+   statistical samples.
+4. Do not claim statistical significance merely because a return is positive
+   or a p-value is small.
+5. Do not describe an experiment as profitable, tradable, or robust based
+   solely on historical average returns.
+6. Clearly distinguish gross returns from net returns after costs.
+7. Mention transaction-cost assumptions and excluded costs when supplied.
+8. Treat the survivorship_sensitivity output as a descriptive concentration
+   stress test, not proof that survivorship bias has been eliminated.
+9. Do not claim that random-baseline comparisons establish profitability.
+10. Explicitly identify missing evidence and warnings.
+
+STAGE DISCIPLINE
+
+DEVELOPMENT:
+- Treat this as exploratory evidence.
+- Identify patterns worth investigating, not conclusions.
+
+VALIDATION:
+- Check whether development observations are directionally consistent
+  in the unseen validation period.
+- Highlight material deterioration, instability, or contradictory results.
+- Validation is not a substitute for final holdout evaluation.
+
+FINAL HOLDOUT:
+- Treat this as a final evaluation of a previously frozen research protocol.
+- Report its evidence separately.
+- Never recommend changing thresholds, features, dates, or the hypothesis
+  based on holdout results.
+- Never use holdout evidence to design the next experiment.
+
+QUANTITATIVE ANALYSIS
+
+Where supplied, examine:
+
+- Signal counts and observation counts.
+- Average and median forward returns.
+- Positive-return percentages.
+- Market-relative or excess returns.
+- Performance across evaluation horizons.
+- Feature bucket differences, including bucket sample sizes.
+- Bull, neutral, and bear regime differences.
+- Gross versus net performance after transaction costs.
+- Random-baseline comparisons and their correction method, if supplied.
+- Concentration and survivorship sensitivity.
+- Warnings and sample-quality limitations.
+
+For feature buckets and market regimes:
+- Compare only groups with supplied evidence.
+- Mention sample sizes alongside important observations.
+- Avoid strong conclusions from thin groups.
+- Do not assume that the best-performing bucket is a valid trading threshold.
+- Do not infer causality from associations.
+
+For multiple testing:
+- Respect the correction method actually reported in the evidence.
+- Do not imply that a correction covers experiments, variants, or repeated
+  research runs unless explicitly stated.
+
+NEXT EXPERIMENT
+
+Recommend at most ONE next experiment.
+
+Base it only on development and validation evidence.
+Do not use final-holdout results to choose the next experiment.
+
+The next experiment should:
+- Test one clearly stated uncertainty.
+- Change only the minimum necessary research dimension.
+- Preserve the existing research universe and evaluation protocol unless
+  evidence specifically justifies a controlled change.
+- Avoid repeatedly searching thresholds for the best historical return.
+- If evidence is insufficient, explicitly recommend stopping or collecting
+  better evidence instead of inventing another experiment.
+
+OUTPUT FORMAT
+
+## 1. Research question and hypothesis
+Briefly explain what was tested.
+
+## 2. Quantitative findings
+Present the most decision-relevant observations.
+Identify the stage, horizon, metric, and sample size wherever available.
+Discuss feature and regime patterns only when supplied.
+
+## 3. Validation and robustness
+Compare development and validation.
+Discuss net-of-cost evidence, random baseline, concentration sensitivity,
+and warnings where available.
+Discuss final holdout separately, if present.
+
+## 4. Limitations
+State what the evidence does not establish.
+Mention missing stages, sample limitations, multiple-testing limitations,
+temporal dependence, overlapping outcomes, or excluded costs only when
+supported by the evidence or known evaluation protocol.
+
+## 5. Recommended next step
+Give at most one controlled next experiment, based only on development
+and validation. If no defensible next step exists, say so.
+
+Be specific, concise, and critical. Prefer evidence over generic commentary.
+
+RESEARCH EVIDENCE:
+{evidence_json}
 """
 
     response = client.models.generate_content(
@@ -766,7 +988,7 @@ Evidence:
         contents=prompt,
         config=types.GenerateContentConfig(
             temperature=0.2,
-            max_output_tokens=700,
+            max_output_tokens=1100,
         ),
     )
 

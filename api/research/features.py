@@ -21,6 +21,23 @@ FEATURE_REGISTRY = [
     {"id":"close","name":"Close","category":"price","type":"numeric","parameters":[]},
 
     {
+        "id": "relative_volume",
+        "name": "Relative Volume",
+        "category": "volume",
+        "type": "numeric",
+        "parameters": [
+            {
+                "id": "period",
+                "name": "Lookback Period",
+                "type": "integer",
+                "default": 20,
+                "minimum": 2,
+                "maximum": 500
+            }
+        ]
+    },
+
+    {
         "id": "volume",
         "name": "Volume",
         "category": "volume",
@@ -215,6 +232,14 @@ _FEATURE_METADATA = {
     "description": "Absolute distance between the day's high and the higher of open or close.",
     "data_dependencies": ["OPEN", "HIGH", "CLOSE"],
     "column_template": "UPPER_WICK",
+},
+"relative_volume": {
+    "description": (
+        "Current session traded quantity divided by the "
+        "average traded quantity of the preceding sessions."
+    ),
+    "data_dependencies": ["TOTTRDQTY"],
+    "column_template": "RELATIVE_VOLUME_{period}",
 },
 "lower_wick": {
     "description": "Absolute distance between the day's low and the lower of open or close.",

@@ -266,64 +266,54 @@ def _resolve_feature_column(
     signal_data: pd.DataFrame,
     feature: dict,
 ):
-    """
-    Resolve the actual dataframe column corresponding to a feature
-    configuration.
-    """
+    """Resolve feature columns, including normalized parameters."""
 
     feature_type = str(
         feature.get("type", "")
     ).strip()
 
-    period = feature.get("period")
+    parameters = dict(
+        feature.get("parameters") or {}
+    )
+
+    if feature.get("period") is not None:
+        parameters.setdefault(
+            "period",
+            feature["period"],
+        )
+
+    period = parameters.get("period")
 
     candidates = []
 
     if period is not None:
-
         try:
             period = int(period)
-        except (
-            TypeError,
-            ValueError,
-        ):
+        except (TypeError, ValueError):
             period = None
 
     if period is not None:
+        candidates.extend([
+            f"{feature_type}_{period}",
+            f"{feature_type.upper()}_{period}",
+        ])
 
-        candidates.extend(
-            [
-                f"{feature_type}_{period}",
-                f"{feature_type.upper()}_{period}",
-                f"{feature_type.lower()}_{period}",
-            ]
-        )
+    candidates.extend([
+        feature_type,
+        feature_type.upper(),
+        feature_type.lower(),
+    ])
 
-    candidates.extend(
-        [
-            feature_type,
-            feature_type.upper(),
-            feature_type.lower(),
-        ]
-    )
-
-    for candidate in candidates:
-
-        if candidate in signal_data.columns:
-            return candidate
-
-    # Case-insensitive fallback.
     lookup = {
         str(column).upper(): column
         for column in signal_data.columns
     }
 
     for candidate in candidates:
+        resolved = lookup.get(str(candidate).upper())
 
-        key = str(candidate).upper()
-
-        if key in lookup:
-            return lookup[key]
+        if resolved is not None:
+            return resolved
 
     return None
 
