@@ -272,6 +272,12 @@ def _resolve_feature_column(
         feature.get("type", "")
     ).strip()
 
+    synthetic_columns = {
+        "stock_trend": "STOCK_TREND",
+        "market_trend": "MARKET_TREND",
+        "market_rsi": "MARKET_RSI_9",
+    }
+
     parameters = dict(
         feature.get("parameters") or {}
     )
@@ -304,6 +310,13 @@ def _resolve_feature_column(
         feature_type.lower(),
     ])
 
+    mapped_column = synthetic_columns.get(
+        feature_type.lower()
+    )
+    
+    if mapped_column:
+        candidates.insert(0, mapped_column)
+    
     lookup = {
         str(column).upper(): column
         for column in signal_data.columns
@@ -320,17 +333,15 @@ def _resolve_feature_column(
 
 def _make_feature_buckets(
     series: pd.Series,
+    feature_column: str | None = None,
 ) -> pd.Series:
     """
-    Create quartile buckets from signal-time feature values.
+    Fixed, interpretable feature buckets.
 
-    Q1_LOW
-    Q2
-    Q3
-    Q4_HIGH
-
-    If quartile bucketing is impossible, ALL is used.
+    Unknown numeric features retain quartile bucketing.
     """
+
+    column = str(feature_column or "").upper()
 
     values = pd.to_numeric(
         series,
@@ -348,16 +359,132 @@ def _make_feature_buckets(
     if not valid.any():
         return buckets
 
-    valid_values = values.loc[valid]
+    # ------------------------------------------------------
+    # STOCK RSI(9)
+    # ------------------------------------------------------
 
-    if valid_values.nunique() < 2:
+    if column == "RSI_9":
+        conditions = [
+            values < 30,
+            (values >= 30) & (values < 40),
+            (values >= 40) & (values < 50),
+            (values >= 50) & (values < 60),
+            (values >= 60) & (values <= 70),
+            values > 70,
+        ]
 
-        buckets.loc[valid] = "ALL"
+        labels = [
+            "BELOW_30",
+            "30_TO_40",
+            "40_TO_50",
+            "50_TO_60",
+            "60_TO_70",
+            "ABOVE_70",
+        ]
+
+        buckets.loc[valid] = np.select(
+            [condition.loc[valid] for condition in conditions],
+            labels,
+            default="UNCLASSIFIED",
+        )
 
         return buckets
 
-    try:
+    # ------------------------------------------------------
+    # MARKET RSI(9)
+    # ------------------------------------------------------
 
+    if column == "MARKET_RSI_9":
+        conditions = [
+            values < 40,
+            (values >= 40) & (values <= 60),
+            values > 60,
+        ]
+
+        labels = [
+            "BELOW_40",
+            "40_TO_60",
+            "ABOVE_60",
+        ]
+
+        buckets.loc[valid] = np.select(
+            [condition.loc[valid] for condition in conditions],
+            labels,
+            default="UNCLASSIFIED",
+        )
+
+        return buckets
+
+    # ------------------------------------------------------
+    # RELATIVE VOLUME(20)
+    # ------------------------------------------------------
+
+    if column == "RELATIVE_VOLUME_20":
+        conditions = [
+            values < 0.9,
+            (values >= 0.9) & (values < 1.5),
+            (values >= 1.5) & (values <= 2.0),
+            values > 2.0,
+        ]
+
+        labels = [
+            "LOW_BELOW_0.9",
+            "NORMAL_0.9_TO_1.5",
+            "HIGH_1.5_TO_2.0",
+            "VERY_HIGH_ABOVE_2.0",
+        ]
+
+        buckets.loc[valid] = np.select(
+            [condition.loc[valid] for condition in conditions],
+            labels,
+            default="UNCLASSIFIED",
+        )
+
+        return buckets
+
+    # ------------------------------------------------------
+    # DELIVERY PERCENTAGE VS PREVIOUS FIVE-SESSION AVERAGE
+    # ------------------------------------------------------
+
+    if column == "DELIVERY_PERCENTAGE_RATIO_5":
+        buckets.loc[valid & (values < 1.0)] = "BELOW_AVERAGE"
+        buckets.loc[valid & np.isclose(values, 1.0)] = "AT_AVERAGE"
+        buckets.loc[valid & (values > 1.0)] = "ABOVE_AVERAGE"
+
+        return buckets
+
+    # ------------------------------------------------------
+    # CATEGORICAL TRENDS
+    # ------------------------------------------------------
+
+    if column in {"STOCK_TREND", "MARKET_TREND"}:
+        text_values = series.astype("string").str.upper()
+
+        allowed = {
+            "UPTREND",
+            "DOWNTREND",
+            "SIDEWAYS",
+        }
+
+        buckets.loc[
+            text_values.isin(allowed)
+        ] = text_values.loc[
+            text_values.isin(allowed)
+        ]
+
+        return buckets
+
+    # ------------------------------------------------------
+    # FALLBACK: QUARTILE BUCKETS
+    # ------------------------------------------------------
+
+    valid_values = values.loc[valid]
+
+    if valid_values.nunique() < 2:
+        buckets.loc[valid] = "ALL"
+        return buckets
+
+    try:
         qcut_result = pd.qcut(
             valid_values,
             q=4,
@@ -370,12 +497,9 @@ def _make_feature_buckets(
             duplicates="drop",
         )
 
-        buckets.loc[valid] = (
-            qcut_result.astype(str)
-        )
+        buckets.loc[valid] = qcut_result.astype(str)
 
     except ValueError:
-
         buckets.loc[valid] = "ALL"
 
     return buckets
@@ -398,7 +522,24 @@ def analyze_by_feature(
 
     if signal_data.empty:
         return {}
-
+    
+    features = list(features or [])
+    
+    context_features = [
+        {"type": "stock_trend"},
+        {"type": "market_trend"},
+        {"type": "market_rsi"},
+    ]
+    
+    existing_types = {
+        str(feature.get("type", "")).lower()
+        for feature in features
+    }
+    
+    for context_feature in context_features:
+        if context_feature["type"] not in existing_types:
+            features.append(context_feature)
+        
     result = {}
 
     for feature in features:
@@ -415,9 +556,8 @@ def analyze_by_feature(
 
         feature_data["_FEATURE_BUCKET"] = (
             _make_feature_buckets(
-                feature_data[
-                    feature_column
-                ]
+                feature_data[feature_column],
+                feature_column=feature_column,
             )
         )
 

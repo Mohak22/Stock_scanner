@@ -22,6 +22,9 @@ Default:
 
 import pandas as pd
 
+from indicators.ema_engine import calculate_ema
+from indicators.rsi_engine import calculate_rsi_series
+from research.engine.feature_engine import calculate_trend_state
 
 DEFAULT_LOOKBACK = 20
 DEFAULT_BEAR_THRESHOLD = -5.0
@@ -316,6 +319,37 @@ def calculate_market_regime(
     dataframe = _normalize_market_dataframe(
         market_dataframe
     )
+    
+    # ----------------------------------------------------------
+    # MARKET RSI(9)
+    # ----------------------------------------------------------
+    
+    dataframe["MARKET_RSI_9"] = calculate_rsi_series(
+        dataframe["CLOSE"],
+        9,
+    )
+    
+    # ----------------------------------------------------------
+    # MARKET EMA TREND
+    # ----------------------------------------------------------
+    
+    dataframe["MARKET_EMA_10"] = dataframe["CLOSE"].ewm(
+        span=10,
+        adjust=False,
+        min_periods=10,
+    ).mean()
+    
+    dataframe["MARKET_EMA_30"] = dataframe["CLOSE"].ewm(
+        span=30,
+        adjust=False,
+        min_periods=30,
+    ).mean()
+    
+    dataframe["MARKET_TREND"] = calculate_trend_state(
+        dataframe["CLOSE"],
+        fast_period=10,
+        slow_period=30,
+    )
 
     # ----------------------------------------------------------
     # T vs T-lookback trading observation
@@ -381,6 +415,10 @@ def calculate_market_regime(
             "CLOSE",
             "MARKET_TRAILING_RETURN",
             "MARKET_REGIME",
+            "MARKET_RSI_9",
+            "MARKET_EMA_10",
+            "MARKET_EMA_30",
+            "MARKET_TREND",
         ]
     ].copy()
 

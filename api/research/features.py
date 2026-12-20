@@ -44,7 +44,22 @@ FEATURE_REGISTRY = [
         "type": "numeric",
         "parameters": []
     },
-
+    {
+        "id": "delivery_percentage_vs_average",
+        "name": "Delivery % vs Previous 5-Session Average",
+        "category": "delivery",
+        "type": "numeric",
+        "parameters": [
+            {
+                "id": "period",
+                "name": "Baseline Period",
+                "type": "integer",
+                "default": 5,
+                "minimum": 2,
+                "maximum": 100,
+            }
+        ],
+    },
     {
         "id": "delivery_percentage",
         "name": "Delivery %",
@@ -284,6 +299,17 @@ _FEATURE_METADATA = {
     "return": {"description":"Closing-price percentage return over a lookback.","data_dependencies":["CLOSE"],"column_template":"RETURN_{period}"},
     "average_volume": {"description":"Rolling mean of traded quantity.","data_dependencies":["TOTTRDQTY"],"column_template":"AVG_VOLUME_{period}"},
     "average_delivery_percentage": {"description":"Rolling mean of delivery percentage.","data_dependencies":["DELIV_PER"],"column_template":"AVG_DELIVERY_PERCENTAGE_{period}"},
+    "delivery_percentage_vs_average": {
+        "description": (
+            "Latest available delivery percentage divided by the "
+            "average delivery percentage of the preceding five "
+            "available sessions. Delivery observations are lagged "
+            "one session and the latest observation is excluded "
+            "from its comparison baseline."
+        ),
+        "data_dependencies": ["DELIV_PER"],
+        "column_template": "DELIVERY_PERCENTAGE_RATIO_{period}",
+    },
 }
 for _feature in FEATURE_REGISTRY:
     _metadata = _FEATURE_METADATA.get(_feature["id"], {})

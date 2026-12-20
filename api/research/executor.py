@@ -29,7 +29,9 @@ from api.research.universe_resolver import (
 )
 from research.engine.cost_model import apply_transaction_costs
 from research.engine.random_baseline import build_random_baseline
-from research.engine.feature_engine import calculate_features
+from research.engine.feature_engine import (
+    calculate_features,
+)
 from research.engine.market_data_loader import load_market_index
 from research.engine.research_engine import (
     build_research_diagnostics,
@@ -466,11 +468,15 @@ def execute_research(
     diagnostic_features = [
         {
             "type": "rsi",
-            "parameters": {"period": 14},
+            "parameters": {"period": 9},
         },
         {
             "type": "relative_volume",
             "parameters": {"period": 20},
+        },
+        {
+            "type": "delivery_percentage_vs_average",
+            "parameters": {"period": 5},
         },
     ]
 
@@ -647,7 +653,7 @@ def execute_research(
     )
 
     lookback_days = max(
-        30,
+        120,
         max_feature_period * 3,
     )
 
@@ -987,14 +993,15 @@ def execute_research(
     # ==========================================================
     # 11. LOAD DELIVERY DATA WHEN REQUIRED
     # ==========================================================
-
+    
     delivery_requested = any(
         feature.get("type", "").lower()
         in {
             "delivery_percentage",
             "average_delivery_percentage",
+            "delivery_percentage_vs_average",
         }
-        for feature in features
+        for feature in calculation_features
     )
 
     if delivery_requested:
@@ -1374,6 +1381,10 @@ def execute_research(
             "TIMESTAMP",
             "MARKET_TRAILING_RETURN",
             "MARKET_REGIME",
+            "MARKET_RSI_9",
+            "MARKET_EMA_10",
+            "MARKET_EMA_30",
+            "MARKET_TREND",
         ]
     ].copy()
 

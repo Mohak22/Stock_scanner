@@ -42,9 +42,29 @@ def calculate_average_volume(
 
 def calculate_average_delivery_percentage(
     delivery_percentage: pd.Series,
-    period: int
+    period: int,
 ) -> pd.Series:
-    return calculate_sma_series(delivery_percentage, period)
+    """
+    Lagged rolling average, containing only delivery data
+    available before the current signal session.
+    """
+
+    if period <= 0:
+        raise ValueError("period must be greater than zero.")
+
+    values = pd.to_numeric(
+        delivery_percentage,
+        errors="coerce",
+    )
+
+    return (
+        values.shift(1)
+        .rolling(
+            window=period,
+            min_periods=period,
+        )
+        .mean()
+    )
 
 
 def calculate_return_series(
@@ -95,6 +115,108 @@ def calculate_relative_volume(
     )
 
 
+def calculate_delivery_percentage_ratio(
+    delivery_percentage: pd.Series,
+    period: int = 5,
+) -> pd.Series:
+    """
+    Latest available delivery percentage divided by the
+    average of the preceding `period` delivery observations.
+
+    At signal session T:
+      numerator   = DELIV_PER[T-1]
+      denominator = mean(DELIV_PER[T-6 ... T-2]) for period=5
+
+    The numerator is deliberately excluded from the baseline.
+    """
+
+    if period <= 0:
+        raise ValueError("period must be greater than zero.")
+
+    values = pd.to_numeric(
+        delivery_percentage,
+        errors="coerce",
+    )
+
+    latest_available = values.shift(1)
+
+    preceding_average = (
+        values.shift(2)
+        .rolling(
+            window=period,
+            min_periods=period,
+        )
+        .mean()
+    )
+
+    return latest_available.div(
+        preceding_average.where(preceding_average > 0)
+    )
+
+
+def calculate_trend_state(
+    close_prices: pd.Series,
+    fast_period: int = 10,
+    slow_period: int = 30,
+) -> pd.Series:
+    """
+    Causal EMA trend classification.
+
+    Requires a full fast/slow EMA warm-up.
+    """
+
+    if fast_period <= 0 or slow_period <= 0:
+        raise ValueError("EMA periods must be positive.")
+
+    if fast_period >= slow_period:
+        raise ValueError("fast_period must be smaller than slow_period.")
+
+    close = pd.to_numeric(
+        close_prices,
+        errors="coerce",
+    )
+
+    ema_fast = close.ewm(
+        span=fast_period,
+        adjust=False,
+        min_periods=fast_period,
+    ).mean()
+
+    ema_slow = close.ewm(
+        span=slow_period,
+        adjust=False,
+        min_periods=slow_period,
+    ).mean()
+
+    valid = (
+        close.notna()
+        & ema_fast.notna()
+        & ema_slow.notna()
+    )
+
+    trend = pd.Series(
+        pd.NA,
+        index=close.index,
+        dtype="object",
+    )
+
+    trend.loc[valid] = "SIDEWAYS"
+
+    trend.loc[
+        valid
+        & close.gt(ema_fast)
+        & ema_fast.gt(ema_slow)
+    ] = "UPTREND"
+
+    trend.loc[
+        valid
+        & close.lt(ema_fast)
+        & ema_fast.lt(ema_slow)
+    ] = "DOWNTREND"
+
+    return trend
+
+
 def calculate_features(
     dataframe: pd.DataFrame,
     features: list[dict]
@@ -120,7 +242,18 @@ def calculate_features(
     result = result.sort_values(
         ["SYMBOL", "TIMESTAMP"]
     ).reset_index(drop=True)
-
+    
+    result["STOCK_TREND"] = (
+        result
+        .groupby("SYMBOL", sort=False)["CLOSE"]
+        .transform(
+            lambda x: calculate_trend_state(
+                x,
+                fast_period=10,
+                slow_period=30,
+            )
+        )
+    )
     # ----------------------------------------------------------
     # PRICE ACTION / CANDLE FEATURES
     # ----------------------------------------------------------
@@ -348,15 +481,16 @@ def calculate_features(
             )
             
         elif feature_type == "delivery_percentage":
-
+        
             if "DELIV_PER" not in result.columns:
                 raise ValueError(
-                    "DELIV_PER column is required "
-                    "for delivery_percentage."
+                    "DELIV_PER column is required for delivery_percentage."
                 )
-
+        
             result["DELIVERY_PERCENTAGE"] = (
-                result["DELIV_PER"]
+                result
+                .groupby("SYMBOL")["DELIV_PER"]
+                .shift(1)
             )
 
         elif feature_type == "average_delivery_percentage":
@@ -383,6 +517,30 @@ def calculate_features(
                 )
             )
 
+        elif feature_type == "delivery_percentage_vs_average":
+        
+            if period is None:
+                raise ValueError(
+                    "Delivery percentage comparison requires a period."
+                )
+        
+            if "DELIV_PER" not in result.columns:
+                raise ValueError(
+                    "DELIV_PER column is required for "
+                    "delivery_percentage_vs_average."
+                )
+        
+            result[f"DELIVERY_PERCENTAGE_RATIO_{period}"] = (
+                result
+                .groupby("SYMBOL")["DELIV_PER"]
+                .transform(
+                    lambda x: calculate_delivery_percentage_ratio(
+                        x,
+                        period=period,
+                    )
+                )
+            )
+            
         elif feature_type == "return":
 
             if period is None:
