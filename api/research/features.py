@@ -378,4 +378,24 @@ def get_feature_column_candidates(feature_id: str, parameters: dict | None = Non
     return list(dict.fromkeys(candidates))
 
 def get_feature_registry() -> list:
-    return FEATURE_REGISTRY
+    """
+    Return feature definitions with the current standard defaults.
+    """
+
+    import copy
+
+    registry = copy.deepcopy(FEATURE_REGISTRY)
+
+    for feature in registry:
+
+        if feature["id"] == "rsi":
+            for parameter in feature.get("parameters", []):
+                if parameter["id"] == "period":
+                    parameter["default"] = 9
+
+        elif feature["id"] == "average_delivery_percentage":
+            for parameter in feature.get("parameters", []):
+                if parameter["id"] == "period":
+                    parameter["default"] = 5
+
+    return registry

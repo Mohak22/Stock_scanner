@@ -665,14 +665,22 @@ def _mark_failed(
 # EVIDENCE COMPACTION AND INTERPRETATION
 # ============================================================
 
-
 def _compact_evidence(result: dict) -> dict:
     """
-    Prepare bounded, decision-relevant research evidence
-    for AI interpretation.
+    Prepare bounded, decision-relevant evidence for AI interpretation.
 
-    Deliberately excludes raw signal rows and per-stock
-    breakdowns to avoid oversized prompts.
+    Retains:
+    - Summary and aggregate performance.
+    - Feature bucket performance.
+    - Gross and net returns.
+    - Feature ranges.
+    - Sample-quality flags.
+    - Market regime results.
+    - Cost assumptions.
+    - Random baseline.
+    - Concentration sensitivity.
+
+    Excludes raw signal rows and per-stock breakdowns.
     """
 
     evidence = {}
@@ -682,6 +690,7 @@ def _compact_evidence(result: dict) -> dict:
         "validation",
         "final_holdout",
     ):
+
         stage_result = result.get(stage)
 
         if not isinstance(stage_result, dict):
@@ -691,14 +700,17 @@ def _compact_evidence(result: dict) -> dict:
         analysis = stage_result.get("analysis") or {}
 
         # --------------------------------------------------
-        # Feature-level evidence
+        # FEATURE EVIDENCE
         # --------------------------------------------------
 
         compact_features = {}
 
         by_feature = analysis.get("by_feature") or {}
 
-        for feature_name, feature_data in list(by_feature.items())[:12]:
+        for feature_name, feature_data in list(
+            by_feature.items()
+        )[:12]:
+
             if not isinstance(feature_data, dict):
                 continue
 
@@ -712,10 +724,29 @@ def _compact_evidence(result: dict) -> dict:
                     continue
 
                 compact_buckets[str(bucket_name)] = {
-                    "signal_count": bucket_data.get("signal_count"),
-                    "feature_min": bucket_data.get("feature_min"),
-                    "feature_max": bucket_data.get("feature_max"),
-                    "performance": bucket_data.get("performance", {}),
+                    "signal_count": bucket_data.get(
+                        "signal_count"
+                    ),
+                    "feature_min": bucket_data.get(
+                        "feature_min"
+                    ),
+                    "feature_max": bucket_data.get(
+                        "feature_max"
+                    ),
+                    "sample_quality": bucket_data.get(
+                        "sample_quality"
+                    ),
+                    "minimum_sample_size": bucket_data.get(
+                        "minimum_sample_size"
+                    ),
+                    "performance": bucket_data.get(
+                        "performance",
+                        {},
+                    ),
+                    "net_performance": bucket_data.get(
+                        "net_performance",
+                        {},
+                    ),
                 }
 
             compact_features[str(feature_name)] = {
@@ -724,45 +755,66 @@ def _compact_evidence(result: dict) -> dict:
             }
 
         # --------------------------------------------------
-        # Market-regime evidence
+        # MARKET REGIME EVIDENCE
         # --------------------------------------------------
 
         compact_regimes = {}
 
         by_regime = analysis.get("by_market_regime") or {}
 
-        for regime in ("BULL", "NEUTRAL", "BEAR"):
+        for regime in (
+            "BULL",
+            "NEUTRAL",
+            "BEAR",
+        ):
+
             regime_data = by_regime.get(regime)
 
             if not isinstance(regime_data, dict):
                 continue
 
             compact_regimes[regime] = {
-                "signal_count": regime_data.get("signal_count"),
-                "performance": regime_data.get("performance", {}),
+                "signal_count": regime_data.get(
+                    "signal_count"
+                ),
+                "performance": regime_data.get(
+                    "performance",
+                    {},
+                ),
             }
 
         # --------------------------------------------------
-        # Transaction-cost evidence
+        # TRANSACTION COSTS
         # --------------------------------------------------
 
-        cost_analysis = stage_result.get("cost_analysis") or {}
+        cost_analysis = (
+            stage_result.get("cost_analysis") or {}
+        )
 
         compact_costs = {
             "model": cost_analysis.get("model"),
-            "assumptions": cost_analysis.get("assumptions", {}),
+            "assumptions": cost_analysis.get(
+                "assumptions",
+                {},
+            ),
             "effective_buy_cost_pct": cost_analysis.get(
                 "effective_buy_cost_pct"
             ),
             "effective_sell_cost_pct": cost_analysis.get(
                 "effective_sell_cost_pct"
             ),
-            "excluded_costs": cost_analysis.get("excluded_costs", []),
-            "by_horizon": cost_analysis.get("by_horizon", {}),
+            "excluded_costs": cost_analysis.get(
+                "excluded_costs",
+                [],
+            ),
+            "by_horizon": cost_analysis.get(
+                "by_horizon",
+                {},
+            ),
         }
 
         # --------------------------------------------------
-        # Survivorship / concentration stress test
+        # SURVIVORSHIP / CONCENTRATION SENSITIVITY
         # --------------------------------------------------
 
         sensitivity = (
@@ -771,8 +823,12 @@ def _compact_evidence(result: dict) -> dict:
 
         compact_sensitivity = {
             "method": sensitivity.get("method"),
-            "interpretation": sensitivity.get("interpretation"),
-            "top_fraction": sensitivity.get("top_fraction"),
+            "interpretation": sensitivity.get(
+                "interpretation"
+            ),
+            "top_fraction": sensitivity.get(
+                "top_fraction"
+            ),
             "by_horizon": {},
         }
 
@@ -797,9 +853,18 @@ def _compact_evidence(result: dict) -> dict:
             }
 
         evidence[stage] = {
-            "summary": stage_result.get("summary", {}),
-            "performance": stage_result.get("performance", {}),
-            "diagnostics": stage_result.get("diagnostics", {}),
+            "summary": stage_result.get(
+                "summary",
+                {},
+            ),
+            "performance": stage_result.get(
+                "performance",
+                {},
+            ),
+            "diagnostics": stage_result.get(
+                "diagnostics",
+                {},
+            ),
             "analysis": {
                 "by_feature": compact_features,
                 "by_market_regime": compact_regimes,
@@ -807,14 +872,21 @@ def _compact_evidence(result: dict) -> dict:
             "cost_analysis": compact_costs,
             "survivorship_sensitivity": compact_sensitivity,
             "random_baseline": stage_result.get(
-                "random_baseline", {}
+                "random_baseline",
+                {},
             ),
-            "warnings": stage_result.get("warnings", []),
+            "warnings": stage_result.get(
+                "warnings",
+                [],
+            ),
         }
 
     return {
         "research_config": {
-            key: result.get("research_config", {}).get(key)
+            key: result.get(
+                "research_config",
+                {},
+            ).get(key)
             for key in (
                 "research_question",
                 "hypothesis",
@@ -832,12 +904,12 @@ def _compact_evidence(result: dict) -> dict:
     }
 
 
-
-
 def _interpret_evidence(
     evidence: dict,
 ) -> tuple[str, dict]:
-    """Interpret deterministic research evidence without inventing metrics."""
+    """
+    Interpret deterministic research evidence without inventing metrics.
+    """
 
     import json
     import os
@@ -857,7 +929,9 @@ def _interpret_evidence(
         "gemini-3.5-flash-lite",
     )
 
-    client = genai.Client(api_key=api_key)
+    client = genai.Client(
+        api_key=api_key
+    )
 
     evidence_json = json.dumps(
         evidence,
@@ -868,30 +942,81 @@ def _interpret_evidence(
     prompt = f"""
 You are the quantitative research analyst for a stock research system.
 
-The research engine has already calculated all metrics.
-Your role is to interpret the supplied evidence, not perform calculations.
+The deterministic research engine has already calculated all metrics.
+Your responsibility is to interpret the supplied evidence, not perform
+calculations.
 
 NON-NEGOTIABLE RULES
 
 1. Never invent, estimate, recalculate, or assume a metric.
 2. Use only values explicitly present in the supplied evidence.
-3. Do not confuse signal_count with independent observations or independent
-   statistical samples.
-4. Do not claim statistical significance merely because a return is positive
-   or a p-value is small.
-5. Do not describe an experiment as profitable, tradable, or robust based
-   solely on historical average returns.
+3. Do not confuse signal_count with independent observations.
+4. Do not claim statistical significance merely because a return is
+   positive or a p-value is small.
+5. Do not describe an experiment as profitable, tradable, or robust
+   based solely on historical average returns.
 6. Clearly distinguish gross returns from net returns after costs.
 7. Mention transaction-cost assumptions and excluded costs when supplied.
-8. Treat the survivorship_sensitivity output as a descriptive concentration
-   stress test, not proof that survivorship bias has been eliminated.
-9. Do not claim that random-baseline comparisons establish profitability.
+8. Treat survivorship sensitivity as a descriptive concentration stress
+   test, not proof that survivorship bias has been eliminated.
+9. Do not claim random-baseline comparisons establish profitability.
 10. Explicitly identify missing evidence and warnings.
+
+FEATURE DEFINITIONS
+
+Stock RSI:
+- Uses RSI(9).
+- Buckets are below 30, 30–40, 40–50, 50–60, 60–70, above 70.
+
+Market RSI:
+- Uses NIFTY 50 RSI(9).
+- Buckets are below 40, 40–60, above 60.
+
+Relative volume:
+- Today's traded volume divided by the average volume of the preceding
+  20 completed sessions.
+- Today's volume is excluded from its own baseline.
+- Buckets are below 0.9, 0.9–1.5, 1.5–2.0, above 2.0.
+
+Stock trend:
+- UPTREND when close > EMA10 and EMA10 > EMA30.
+- DOWNTREND when close < EMA10 and EMA10 < EMA30.
+- SIDEWAYS otherwise, after sufficient indicator history.
+
+Market trend:
+- Uses the same EMA10/EMA30 definitions on NIFTY 50.
+- It is separate from the market regime classification.
+
+Market regime:
+- Existing 20-session NIFTY 50 trailing-return classification.
+- BULL, NEUTRAL, BEAR.
+- Do not conflate market trend and market regime.
+
+Delivery percentage comparison:
+- Delivery information is available with a one-session delay.
+- For a signal on session T, the latest available delivery percentage
+  is from T-1.
+- Compare DELIV_PER[T-1] against the average of the five observations
+  immediately preceding it: T-6 through T-2.
+- The latest available observation is excluded from its own baseline.
+- A ratio above 1 means latest available delivery percentage is above
+  the preceding five-session average.
+- A ratio below 1 means it is below that average.
+- Missing delivery observations remain missing.
+- Never describe this as same-day delivery information.
+- Do not infer causality or accumulation from a high delivery ratio.
+
+SAMPLE QUALITY
+
+- Every feature bucket reports its signal count.
+- Buckets below 30 observations are marked LOW_SAMPLE.
+- Do not present low-sample results as reliable evidence.
+- Signal counts are not necessarily independent statistical samples.
 
 STAGE DISCIPLINE
 
 DEVELOPMENT:
-- Treat this as exploratory evidence.
+- Treat as exploratory evidence.
 - Identify patterns worth investigating, not conclusions.
 
 VALIDATION:
@@ -901,8 +1026,8 @@ VALIDATION:
 - Validation is not a substitute for final holdout evaluation.
 
 FINAL HOLDOUT:
-- Treat this as a final evaluation of a previously frozen research protocol.
-- Report its evidence separately.
+- Treat as final evaluation of a previously frozen protocol.
+- Report separately.
 - Never recommend changing thresholds, features, dates, or the hypothesis
   based on holdout results.
 - Never use holdout evidence to design the next experiment.
@@ -910,20 +1035,19 @@ FINAL HOLDOUT:
 QUANTITATIVE ANALYSIS
 
 Where supplied, examine:
-
 - Signal counts and observation counts.
 - Average and median forward returns.
 - Positive-return percentages.
-- Market-relative or excess returns.
+- Market-relative and excess returns.
 - Performance across evaluation horizons.
-- Feature bucket differences, including bucket sample sizes.
+- Feature bucket differences and bucket sample sizes.
 - Bull, neutral, and bear regime differences.
 - Gross versus net performance after transaction costs.
-- Random-baseline comparisons and their correction method, if supplied.
+- Random-baseline comparisons and correction method.
 - Concentration and survivorship sensitivity.
 - Warnings and sample-quality limitations.
 
-For feature buckets and market regimes:
+For feature buckets:
 - Compare only groups with supplied evidence.
 - Mention sample sizes alongside important observations.
 - Avoid strong conclusions from thin groups.
@@ -931,16 +1055,15 @@ For feature buckets and market regimes:
 - Do not infer causality from associations.
 
 For multiple testing:
-- Respect the correction method actually reported in the evidence.
-- Do not imply that a correction covers experiments, variants, or repeated
-  research runs unless explicitly stated.
+- Respect the correction method actually reported.
+- Do not imply correction covers experiments or repeated runs unless stated.
 
 NEXT EXPERIMENT
 
 Recommend at most ONE next experiment.
 
 Base it only on development and validation evidence.
-Do not use final-holdout results to choose the next experiment.
+Never use final-holdout results to choose the next experiment.
 
 The next experiment should:
 - Test one clearly stated uncertainty.
@@ -948,8 +1071,8 @@ The next experiment should:
 - Preserve the existing research universe and evaluation protocol unless
   evidence specifically justifies a controlled change.
 - Avoid repeatedly searching thresholds for the best historical return.
-- If evidence is insufficient, explicitly recommend stopping or collecting
-  better evidence instead of inventing another experiment.
+- If evidence is insufficient, recommend stopping or collecting better
+  evidence rather than inventing another experiment.
 
 OUTPUT FORMAT
 
@@ -958,8 +1081,7 @@ Briefly explain what was tested.
 
 ## 2. Quantitative findings
 Present the most decision-relevant observations.
-Identify the stage, horizon, metric, and sample size wherever available.
-Discuss feature and regime patterns only when supplied.
+Identify stage, horizon, metric, and sample size wherever available.
 
 ## 3. Validation and robustness
 Compare development and validation.
@@ -969,9 +1091,8 @@ Discuss final holdout separately, if present.
 
 ## 4. Limitations
 State what the evidence does not establish.
-Mention missing stages, sample limitations, multiple-testing limitations,
-temporal dependence, overlapping outcomes, or excluded costs only when
-supported by the evidence or known evaluation protocol.
+Mention sample limitations, multiple-testing limitations, temporal
+dependence, overlapping outcomes, or excluded costs when relevant.
 
 ## 5. Recommended next step
 Give at most one controlled next experiment, based only on development
@@ -1035,7 +1156,6 @@ RESEARCH EVIDENCE:
         )
 
     return interpretation, usage
-
 
 # ============================================================
 # CAMPAIGN COMPLETION AND PROGRESSION

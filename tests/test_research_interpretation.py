@@ -15,6 +15,8 @@ from api.research_assistant.router import _interpret_evidence
 def test_interpret_evidence_preserves_usage_contract_and_guardrails(
     monkeypatch,
 ):
+    import google
+
     captured = {}
 
     class FakeGenerateContentConfig:
@@ -49,6 +51,12 @@ def test_interpret_evidence_preserves_usage_contract_and_guardrails(
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     monkeypatch.setitem(sys.modules, "google.genai", fake_genai)
     monkeypatch.setitem(sys.modules, "google.genai.types", fake_types)
+    monkeypatch.setattr(
+        google,
+        "genai",
+        fake_genai,
+        raising=False,
+    )
 
     evidence = {
         "research_config": {
@@ -66,6 +74,7 @@ def test_interpret_evidence_preserves_usage_contract_and_guardrails(
     interpretation, usage = _interpret_evidence(evidence)
 
     assert "Test interpretation" in interpretation
+
     assert usage == {
         "input_tokens": 120,
         "output_tokens": 45,
@@ -75,12 +84,14 @@ def test_interpret_evidence_preserves_usage_contract_and_guardrails(
 
     prompt = captured["contents"]
 
-    assert "Do not use final-holdout results" in prompt
-    assert "development and validation" in prompt
-    assert "Do not calculate or invent" not in prompt or (
-        "Never invent" in prompt
+    assert (
+        "Never use holdout evidence to design the next experiment."
+        in prompt
     )
+    assert "development and validation" in prompt
+    assert "Never invent, estimate, recalculate, or assume a metric." in prompt
 
     config = captured["config"]
+
     assert config.kwargs["temperature"] == 0.2
     assert config.kwargs["max_output_tokens"] == 1100

@@ -1454,6 +1454,10 @@ function ResearchResults({ researchResult, onSaveExperiment }) {
             FEATURE ANALYSIS
             ================================================= */}
 
+        {/* =================================================
+    FEATURE ANALYSIS
+    ================================================= */}
+
         {activeAnalysisTab === 'feature' && (
 
           <div className="analysis-panel">
@@ -1478,14 +1482,12 @@ function ResearchResults({ researchResult, onSaveExperiment }) {
 
             </div>
 
-
             <div className="feature-analysis-grid">
 
               {Object.entries(byFeature).map(
                 ([feature, data]) => {
 
-                  const buckets =
-                    data?.buckets || {}
+                  const buckets = data?.buckets || {}
 
                   return (
 
@@ -1514,18 +1516,23 @@ function ResearchResults({ researchResult, onSaveExperiment }) {
 
                       </div>
 
-
                       <div className="feature-card-body">
 
-                        {Object.entries(
-                          buckets
-                        ).map(
+                        {Object.entries(buckets).map(
                           ([bucket, bucketData]) => {
 
                             const result =
                               bucketData
                                 ?.performance
                               ?.[`T+${primaryAnalysisHorizon}`]
+
+                            const netResult =
+                              bucketData
+                                ?.net_performance
+                              ?.[`T+${primaryAnalysisHorizon}`]
+
+                            const positiveReturn =
+                              result?.positive_return_pct ?? 0
 
                             return (
 
@@ -1541,23 +1548,17 @@ function ResearchResults({ researchResult, onSaveExperiment }) {
                                   </span>
 
                                   <strong>
-                                    {bucketData?.signal_count?.toLocaleString?.() ??
-                                      '—'}
+                                    {bucketData?.signal_count?.toLocaleString?.() ?? '—'}
                                   </strong>
 
                                 </div>
-
 
                                 <div className="bucket-bar">
 
                                   <div
                                     style={{
                                       width: `${Math.min(
-                                        Math.max(
-                                          result?.positive_return_pct ||
-                                          0,
-                                          0
-                                        ),
+                                        Math.max(positiveReturn, 0),
                                         100
                                       )}%`,
                                     }}
@@ -1565,14 +1566,38 @@ function ResearchResults({ researchResult, onSaveExperiment }) {
 
                                 </div>
 
+                                <div className="bucket-result">
 
-                                <span className="bucket-result">
+                                  <span>
+                                    {result?.average_return != null
+                                      ? `${result.average_return.toFixed(2)}% gross`
+                                      : 'Gross: —'}
+                                  </span>
 
-                                  {result?.average_return != null
-                                    ? `${result.average_return.toFixed(2)}% avg`
-                                    : '—'}
+                                  <span>
+                                    {netResult?.average_return != null
+                                      ? `${netResult.average_return.toFixed(2)}% net`
+                                      : 'Net: —'}
+                                  </span>
 
-                                </span>
+                                  {bucketData?.feature_min != null &&
+                                    bucketData?.feature_max != null && (
+
+                                      <span>
+                                        Range: {bucketData.feature_min} – {bucketData.feature_max}
+                                      </span>
+
+                                    )}
+
+                                  {bucketData?.sample_quality === 'LOW_SAMPLE' && (
+
+                                    <span className="low-sample-warning">
+                                      Low sample (&lt;30)
+                                    </span>
+
+                                  )}
+
+                                </div>
 
                               </div>
 
@@ -1588,14 +1613,10 @@ function ResearchResults({ researchResult, onSaveExperiment }) {
                 }
               )}
 
-
               {Object.keys(byFeature).length === 0 && (
 
                 <div className="empty-analysis">
-
-                  Feature analysis is not available
-                  for this research run.
-
+                  Feature analysis is not available for this research run.
                 </div>
 
               )}

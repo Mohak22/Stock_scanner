@@ -336,9 +336,10 @@ def _make_feature_buckets(
     feature_column: str | None = None,
 ) -> pd.Series:
     """
-    Fixed, interpretable feature buckets.
+    Create fixed research buckets for selected features.
 
     Unknown numeric features retain quartile bucketing.
+    Missing observations remain unclassified.
     """
 
     column = str(feature_column or "").upper()
@@ -359,11 +360,12 @@ def _make_feature_buckets(
     if not valid.any():
         return buckets
 
-    # ------------------------------------------------------
+    # ======================================================
     # STOCK RSI(9)
-    # ------------------------------------------------------
+    # ======================================================
 
     if column == "RSI_9":
+
         conditions = [
             values < 30,
             (values >= 30) & (values < 40),
@@ -383,18 +385,19 @@ def _make_feature_buckets(
         ]
 
         buckets.loc[valid] = np.select(
-            [condition.loc[valid] for condition in conditions],
+            [condition.loc[valid].to_numpy() for condition in conditions],
             labels,
             default="UNCLASSIFIED",
         )
 
         return buckets
 
-    # ------------------------------------------------------
+    # ======================================================
     # MARKET RSI(9)
-    # ------------------------------------------------------
+    # ======================================================
 
     if column == "MARKET_RSI_9":
+
         conditions = [
             values < 40,
             (values >= 40) & (values <= 60),
@@ -408,18 +411,19 @@ def _make_feature_buckets(
         ]
 
         buckets.loc[valid] = np.select(
-            [condition.loc[valid] for condition in conditions],
+            [condition.loc[valid].to_numpy() for condition in conditions],
             labels,
             default="UNCLASSIFIED",
         )
 
         return buckets
 
-    # ------------------------------------------------------
+    # ======================================================
     # RELATIVE VOLUME(20)
-    # ------------------------------------------------------
+    # ======================================================
 
     if column == "RELATIVE_VOLUME_20":
+
         conditions = [
             values < 0.9,
             (values >= 0.9) & (values < 1.5),
@@ -428,37 +432,61 @@ def _make_feature_buckets(
         ]
 
         labels = [
-            "LOW_BELOW_0.9",
-            "NORMAL_0.9_TO_1.5",
-            "HIGH_1.5_TO_2.0",
-            "VERY_HIGH_ABOVE_2.0",
+            "BELOW_0.9",
+            "0.9_TO_1.5",
+            "1.5_TO_2.0",
+            "ABOVE_2.0",
         ]
 
         buckets.loc[valid] = np.select(
-            [condition.loc[valid] for condition in conditions],
+            [condition.loc[valid].to_numpy() for condition in conditions],
             labels,
             default="UNCLASSIFIED",
         )
 
         return buckets
 
-    # ------------------------------------------------------
+    # ======================================================
     # DELIVERY PERCENTAGE VS PREVIOUS FIVE-SESSION AVERAGE
-    # ------------------------------------------------------
+    # ======================================================
 
     if column == "DELIVERY_PERCENTAGE_RATIO_5":
-        buckets.loc[valid & (values < 1.0)] = "BELOW_AVERAGE"
-        buckets.loc[valid & np.isclose(values, 1.0)] = "AT_AVERAGE"
-        buckets.loc[valid & (values > 1.0)] = "ABOVE_AVERAGE"
+
+        at_average = np.isclose(
+            values,
+            1.0,
+            rtol=0,
+            atol=1e-9,
+        )
+
+        buckets.loc[
+            valid & (values < 1.0) & ~at_average
+        ] = "BELOW_AVERAGE"
+
+        buckets.loc[
+            valid & at_average
+        ] = "AT_AVERAGE"
+
+        buckets.loc[
+            valid & (values > 1.0) & ~at_average
+        ] = "ABOVE_AVERAGE"
 
         return buckets
 
-    # ------------------------------------------------------
-    # CATEGORICAL TRENDS
-    # ------------------------------------------------------
+    # ======================================================
+    # CATEGORICAL TREND FEATURES
+    # ======================================================
 
-    if column in {"STOCK_TREND", "MARKET_TREND"}:
-        text_values = series.astype("string").str.upper()
+    if column in {
+        "STOCK_TREND",
+        "MARKET_TREND",
+    }:
+
+        text_values = (
+            series
+            .astype("string")
+            .str.upper()
+        )
 
         allowed = {
             "UPTREND",
@@ -466,25 +494,28 @@ def _make_feature_buckets(
             "SIDEWAYS",
         }
 
-        buckets.loc[
-            text_values.isin(allowed)
-        ] = text_values.loc[
-            text_values.isin(allowed)
-        ]
+        valid_trends = text_values.isin(allowed)
+
+        buckets.loc[valid_trends] = (
+            text_values.loc[valid_trends]
+        )
 
         return buckets
 
-    # ------------------------------------------------------
+    # ======================================================
     # FALLBACK: QUARTILE BUCKETS
-    # ------------------------------------------------------
+    # ======================================================
 
     valid_values = values.loc[valid]
 
     if valid_values.nunique() < 2:
+
         buckets.loc[valid] = "ALL"
+
         return buckets
 
     try:
+
         qcut_result = pd.qcut(
             valid_values,
             q=4,
@@ -500,6 +531,7 @@ def _make_feature_buckets(
         buckets.loc[valid] = qcut_result.astype(str)
 
     except ValueError:
+
         buckets.loc[valid] = "ALL"
 
     return buckets
@@ -515,32 +547,42 @@ def analyze_by_feature(
     horizons: list[int],
 ) -> dict:
     """
-    Analyze signal performance by feature-value bucket.
+    Analyze strategy performance across fixed feature buckets.
 
-    The feature value is the value present at signal time.
+    Includes:
+    - Requested feature dimensions.
+    - Stock EMA10/EMA30 trend.
+    - Market EMA10/EMA30 trend.
+    - Market RSI(9).
+    - Gross and net performance.
+    - Sample-quality flags.
+
+    Feature values are evaluated at signal time.
     """
 
     if signal_data.empty:
         return {}
-    
+
     features = list(features or [])
-    
+
+    # Standard market/stock context dimensions.
     context_features = [
         {"type": "stock_trend"},
         {"type": "market_trend"},
         {"type": "market_rsi"},
     ]
-    
+
     existing_types = {
         str(feature.get("type", "")).lower()
         for feature in features
     }
-    
+
     for context_feature in context_features:
         if context_feature["type"] not in existing_types:
             features.append(context_feature)
-        
+
     result = {}
+    processed_columns = set()
 
     for feature in features:
 
@@ -552,13 +594,17 @@ def analyze_by_feature(
         if feature_column is None:
             continue
 
+        # Prevent duplicate analysis of the same feature column.
+        if feature_column in processed_columns:
+            continue
+
+        processed_columns.add(feature_column)
+
         feature_data = signal_data.copy()
 
-        feature_data["_FEATURE_BUCKET"] = (
-            _make_feature_buckets(
-                feature_data[feature_column],
-                feature_column=feature_column,
-            )
+        feature_data["_FEATURE_BUCKET"] = _make_feature_buckets(
+            feature_data[feature_column],
+            feature_column=feature_column,
         )
 
         feature_data = feature_data[
@@ -579,37 +625,74 @@ def analyze_by_feature(
         ):
 
             numeric_values = pd.to_numeric(
-                bucket_data[
-                    feature_column
-                ],
+                bucket_data[feature_column],
                 errors="coerce",
             )
 
+            has_numeric_values = numeric_values.notna().any()
+
             bucket_result = {
-                "signal_count": int(
-                    len(bucket_data)
+                "signal_count": int(len(bucket_data)),
+
+                "feature_min": (
+                    _round(numeric_values.min())
+                    if has_numeric_values
+                    else None
                 ),
-                "feature_min": _round(
-                    numeric_values.min()
+
+                "feature_max": (
+                    _round(numeric_values.max())
+                    if has_numeric_values
+                    else None
                 ),
-                "feature_max": _round(
-                    numeric_values.max()
+
+                "sample_quality": (
+                    "LOW_SAMPLE"
+                    if len(bucket_data) < 30
+                    else "ADEQUATE"
                 ),
+
+                "minimum_sample_size": 30,
+
                 "performance": {},
+                "net_performance": {},
             }
 
             for horizon in horizons:
 
                 horizon = int(horizon)
 
+                horizon_key = f"T+{horizon}"
+
+                # ------------------------------------------
+                # GROSS PERFORMANCE
+                # ------------------------------------------
+
                 bucket_result["performance"][
-                    f"T+{horizon}"
+                    horizon_key
                 ] = _performance_metrics(
                     dataframe=bucket_data,
                     return_column=f"RETURN_T{horizon}",
                     market_column=f"MARKET_RETURN_T{horizon}",
                     excess_column=f"EXCESS_RETURN_T{horizon}",
                 )
+
+                # ------------------------------------------
+                # NET PERFORMANCE AFTER TRANSACTION COSTS
+                # ------------------------------------------
+
+                net_column = f"NET_RETURN_T{horizon}"
+
+                if net_column in bucket_data.columns:
+
+                    bucket_result["net_performance"][
+                        horizon_key
+                    ] = _performance_metrics(
+                        dataframe=bucket_data,
+                        return_column=net_column,
+                        market_column=f"MARKET_RETURN_T{horizon}",
+                        excess_column=f"NET_EXCESS_RETURN_T{horizon}",
+                    )
 
             feature_result["buckets"][
                 str(bucket)
