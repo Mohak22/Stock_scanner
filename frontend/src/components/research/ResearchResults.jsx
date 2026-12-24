@@ -1,13 +1,8 @@
 import { useMemo, useState } from 'react'
-import { API_BASE_URL } from '../../api/config'
 
 function ResearchResults({ researchResult, onSaveExperiment }) {
   const [activeAnalysisTab, setActiveAnalysisTab] = useState('stock')
   const [activeStage, setActiveStage] = useState('development')
-
-  const [isAskingAgent2, setIsAskingAgent2] = useState(false)
-  const [agent2Proposal, setAgent2Proposal] = useState(null)
-  const [agent2Error, setAgent2Error] = useState('')
 
   const [sortConfig, setSortConfig] = useState({
     key: 'TIMESTAMP',
@@ -252,130 +247,6 @@ function ResearchResults({ researchResult, onSaveExperiment }) {
     }
   }
 
-  const handleAskAgent2 = async () => {
-    if (!researchResult || isAskingAgent2) {
-      return
-    }
-
-    const config =
-      researchResult?.research_config || {}
-
-    const researchQuestion =
-      config.research_question ||
-      'Continue investigating the observed research pattern.'
-
-    const hypothesis =
-      config.hypothesis ||
-      'The observed research relationship may be robust enough to justify a controlled follow-up experiment.'
-
-
-    const hasValidation =
-      researchResult?.validation != null
-
-    const hasFinalHoldout =
-      researchResult?.final_holdout != null
-
-    const baseResearchRequest = {
-      development_start:
-        config.development_start,
-
-      development_end:
-        config.development_end,
-
-      validation_start:
-        hasValidation
-          ? config.validation_start ?? null
-          : null,
-
-      validation_end:
-        hasValidation
-          ? config.validation_end ?? null
-          : null,
-
-      holdout_start:
-        hasFinalHoldout
-          ? config.holdout_start ?? null
-          : null,
-
-      holdout_end:
-        hasFinalHoldout
-          ? config.holdout_end ?? null
-          : null,
-
-      universe:
-        config.universe,
-
-      features:
-        config.features || [],
-
-      entry_conditions:
-        config.entry_conditions || [],
-
-      evaluation_horizons:
-        config.evaluation_horizons || [],
-
-      signal_timing:
-        config.signal_timing,
-
-      outcome_definition:
-        config.outcome_definition,
-    }
-
-
-    setIsAskingAgent2(true)
-    setAgent2Error('')
-    setAgent2Proposal(null)
-
-    try {
-      const response = await fetch(
-        `${API_BASE_URL}/agent/research/suggest`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            research_question:
-              researchQuestion,
-
-            hypothesis:
-              hypothesis,
-
-            base_research_request:
-              baseResearchRequest,
-
-            latest_result:
-              researchResult,
-
-            experiment_history:
-              [],
-          }),
-        }
-      )
-
-      const data =
-        await response.json()
-
-      if (!response.ok) {
-        throw new Error(
-          data.detail ||
-          'Agent 2 could not generate a proposal.'
-        )
-      }
-
-      setAgent2Proposal(
-        data.proposal
-      )
-    } catch (error) {
-      setAgent2Error(
-        error.message ||
-        'Agent 2 request failed.'
-      )
-    } finally {
-      setIsAskingAgent2(false)
-    }
-  }
-
   /*
    * ----------------------------------------------------------
    * NO RESULT YET
@@ -415,16 +286,6 @@ function ResearchResults({ researchResult, onSaveExperiment }) {
         </div>
 
         <div className="results-header-actions">
-
-          <button
-            className="save-experiment-button"
-            onClick={handleAskAgent2}
-            disabled={isAskingAgent2}
-          >
-            {isAskingAgent2
-              ? 'ASKING AGENT 2...'
-              : 'ASK AGENT 2'}
-          </button>
 
           <button
             className="save-experiment-button"
@@ -1797,11 +1658,6 @@ function ResearchResults({ researchResult, onSaveExperiment }) {
             ))}
           </div>
         )}
-
-
-      {/* =====================================================
-          AGENT 2
-          ===================================================== */}
 
       {(agent2Error || agent2Proposal) && (
 

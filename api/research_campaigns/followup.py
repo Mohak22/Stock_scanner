@@ -6,9 +6,7 @@ Created on Mon Nov 30 01:14:46 2026
 @author: mohak
 """
 
-# -*- coding: utf-8 -*-
-"""Generate a campaign follow-up proposal using the existing LangGraph Designer."""
-
+"""Generate a campaign follow-up using the canonical LangGraph Designer."""
 
 from datetime import datetime, timezone
 from typing import Any
@@ -28,13 +26,76 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _validate_recommendation(recommendation: dict) -> None:
+    if not isinstance(recommendation, dict):
+        raise CampaignFollowUpError(
+            "A structured interpretation recommendation is required."
+        )
+
+    if recommendation.get("action") != "follow_up_experiment":
+        raise CampaignFollowUpError(
+            "The interpretation does not authorize a follow-up experiment."
+        )
+
+    for field in (
+        "research_question",
+        "hypothesis",
+        "single_change",
+    ):
+        value = recommendation.get(field)
+
+        if not isinstance(value, str) or not value.strip():
+            raise CampaignFollowUpError(
+                f"The recommendation is missing {field}."
+            )
+
+    evidence_refs = recommendation.get("evidence_refs")
+
+    if not isinstance(evidence_refs, list) or not evidence_refs:
+        raise CampaignFollowUpError(
+            "The recommendation has no supporting evidence references."
+        )
+
+    allowed_prefixes = (
+        "stages.development.",
+        "stages.validation.",
+    )
+
+    if any(
+        not isinstance(path, str)
+        or not path.startswith(allowed_prefixes)
+        for path in evidence_refs
+    ):
+        raise CampaignFollowUpError(
+            "Follow-up design may use development and validation "
+            "references only."
+        )
+
+    if not any(
+        path.startswith("stages.validation.")
+        for path in evidence_refs
+    ):
+        raise CampaignFollowUpError(
+            "Follow-up design requires validation evidence."
+        )
+
+
 def build_followup_design(
     *,
     session_id: str,
     campaign: dict[str, Any],
     previous_ledger: dict[str, Any],
+    recommendation: dict[str, Any],
 ) -> dict[str, Any]:
-    """Generate a follow-up proposal using development/validation evidence only."""
+    """
+    Generate a follow-up proposal from the structured interpretation.
+
+    The interpretation determines the research direction. LangGraph
+    translates that direction into a ResearchRequest, which is still
+    subject to deterministic validation and campaign integrity checks.
+    """
+
+    _validate_recommendation(recommendation)
 
     if previous_ledger.get("status") != "completed":
         raise CampaignFollowUpError(
@@ -61,9 +122,7 @@ def build_followup_design(
         )
 
     try:
-        previous_request = ResearchRequest.model_validate(
-            request_data
-        )
+        previous_request = ResearchRequest.model_validate(request_data)
     except Exception as exc:
         raise CampaignFollowUpError(
             "The previous ResearchRequest could not be validated."
@@ -93,15 +152,27 @@ def build_followup_design(
 
     started_at = _now()
 
+    research_question = recommendation["research_question"].strip()
+    hypothesis = recommendation["hypothesis"].strip()
+    single_change = recommendation["single_change"].strip()
+
     user_message = (
-        "Design the next controlled experiment in this approved research "
-        "campaign. Use only supplied development and validation evidence. "
+        "Design one controlled follow-up experiment for this approved "
+        "research campaign.\n\n"
+        "SCIENTIFIC RECOMMENDATION — AUTHORITATIVE:\n"
+        f"Research question: {research_question}\n"
+        f"Hypothesis: {hypothesis}\n"
+        f"Required isolated change: {single_change}\n\n"
+        "Your proposal must directly operationalise this recommendation. "
+        "Do not replace it with a different research direction, add "
+        "unrelated variables, or optimise for historical returns.\n\n"
+        "Use only the supplied development and validation evidence. "
         "Do not use, infer, request, or optimise against final-holdout "
         "results. Preserve the original hypothesis family, research "
-        "universe, and protected time periods. Propose a meaningful next "
-        "experiment only if evidence supports one. If no defensible next "
-        "experiment exists, request clarification rather than inventing "
-        "a direction."
+        "universe, evaluation periods, signal timing and outcome protocol. "
+        "Make only the one recommended change. If the recommendation "
+        "cannot be implemented without violating these constraints, "
+        "return needs_clarification rather than inventing an alternative."
     )
 
     result = run_follow_up_research_design(
@@ -142,6 +213,12 @@ def build_followup_design(
             if previous_experiment_id
             else None
         ),
+        "recommendation": {
+            "research_question": research_question,
+            "hypothesis": hypothesis,
+            "single_change": single_change,
+            "evidence_refs": list(recommendation["evidence_refs"]),
+        },
         "research_question": result.get("research_question", ""),
         "hypothesis": result.get("hypothesis", ""),
         "rationale": result.get("rationale", ""),
@@ -167,12 +244,21 @@ def build_followup_design(
                 "development",
                 "validation",
             ],
+            "recommendation": {
+                "research_question": research_question,
+                "hypothesis": hypothesis,
+                "single_change": single_change,
+                "evidence_refs": list(recommendation["evidence_refs"]),
+            },
         },
         "output_data": result.get("output_data") or {
             "status": status,
-            "research_question": result.get(
-                "research_question", ""
-            ),
+            "research_question": result.get("research_question", ""),
             "hypothesis": result.get("hypothesis", ""),
+            "recommendation": {
+                "research_question": research_question,
+                "hypothesis": hypothesis,
+                "single_change": single_change,
+            },
         },
     }

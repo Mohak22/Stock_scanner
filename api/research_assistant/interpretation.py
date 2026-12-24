@@ -241,6 +241,7 @@ def collect_evidence_reference_paths(
 
     return paths
 
+
 def validate_interpretation_references(
     interpretation: ResearchInterpretation,
     evidence: dict,
@@ -249,6 +250,9 @@ def validate_interpretation_references(
     Reject evidence references that do not resolve to supplied scalar
     values. Follow-up recommendations may reference development and
     validation only, never final holdout.
+
+    Check governance restrictions before reference existence so that
+    prohibited stage references produce the correct error.
     """
 
     valid_paths = set(
@@ -306,11 +310,8 @@ def validate_interpretation_references(
 
     next_step = interpretation.next_step
 
-    validate_paths(
-        next_step.evidence_refs,
-        label="Next-step recommendation",
-    )
-
+    # Enforce follow-up governance BEFORE checking whether the
+    # referenced paths exist in the evidence catalog.
     if next_step.action == "follow_up_experiment":
         allowed_prefixes = (
             "stages.development.",
@@ -335,6 +336,11 @@ def validate_interpretation_references(
                 "validation evidence reference. Without validation "
                 "evidence, recommend collecting more evidence."
             )
+
+    validate_paths(
+        next_step.evidence_refs,
+        label="Next-step recommendation",
+    )
 
 class InterpretationPayload(dict):
     """

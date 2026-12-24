@@ -904,6 +904,54 @@ def _compact_evidence(result: dict) -> dict:
     }
 
 
+def _mark_research_cancelled(
+    db,
+    run_id: str,
+    ledger_id: str,
+    reason: str,
+) -> None:
+    """Persist cancellation without classifying it as execution failure."""
+
+    try:
+        db.table("agent_runs").update({
+            "status": "cancelled",
+            "current_step": "cancelled_by_user",
+            "error_message": reason[:2000],
+            "completed_at": _now(),
+            "updated_at": _now(),
+        }).eq("id", run_id).execute()
+
+    except Exception:
+        logger.exception(
+            "Could not persist cancelled agent run: %s",
+            run_id,
+        )
+
+    try:
+        db.table("research_ledger").update({
+            "status": "cancelled",
+            "decision": {
+                "execution_status": "cancelled",
+                "reason": reason[:1000],
+            },
+            "updated_at": _now(),
+        }).eq("id", ledger_id).execute()
+
+    except Exception:
+        logger.exception(
+            "Could not persist cancelled research ledger: %s",
+            ledger_id,
+        )
+
+    finally:
+        job_store.update(
+            run_id,
+            status=JobStatus.CANCELLED,
+            stage="Research cancelled by user",
+            error=reason,
+        )
+        
+        
 def _interpret_evidence(
     evidence: dict,
 ) -> tuple[dict, dict]:
@@ -973,8 +1021,9 @@ NON-NEGOTIABLE RULES
 ============================================================
 
 1. Use only the supplied research evidence.
-2. Never invent a return, count, sample size, p-value, percentage,
-   date, feature value or statistical conclusion.
+2. Never invent, estimate, recalculate or assume any metric.
+   This includes returns, counts, sample sizes, p-values,
+   percentages, dates, feature values or statistical conclusions.
 3. Never confuse signal counts with independent statistical samples.
 4. Never call a result statistically significant unless the supplied
    evidence explicitly supports that statement.
@@ -1476,20 +1525,19 @@ def _queue_auto_followup(
     return True
 
 
+
 def _process_campaign_after_completion(
     session_id: str,
     campaign_id: str,
 ) -> None:
     """
-    Design and schedule the next campaign experiment, if appropriate.
-
-    The final holdout is never supplied to the follow-up Designer.
+    Progress a campaign only when the structured interpretation
+    explicitly recommends a controlled follow-up.
     """
 
     db = _db()
 
     try:
-
         campaign = get_campaign(db, campaign_id)
 
         if campaign.get("status") in {
@@ -1506,31 +1554,7 @@ def _process_campaign_after_completion(
             campaign.get("completed_experiments", 0)
         )
 
-        maximum = int(
-            campaign.get("max_experiments", 3)
-        )
-
-        # Hard stop at three total experiments.
-        if completed >= maximum:
-
-            update_campaign(
-                db,
-                campaign_id,
-                expected_status="analysing",
-                values={
-                    "status": "completed",
-                    "next_action": "none",
-                    "stop_reason": (
-                        "Maximum campaign experiment count reached."
-                    ),
-                },
-            )
-
-            return
-
-        current_ledger_id = campaign.get(
-            "current_ledger_id"
-        )
+        current_ledger_id = campaign.get("current_ledger_id")
 
         if not current_ledger_id:
             raise RuntimeError(
@@ -1548,16 +1572,71 @@ def _process_campaign_after_completion(
                 "Campaign's current experiment is not completed."
             )
 
-        # Build the next proposal using only development and
-        # validation evidence.
+        evidence_summary = (
+            previous_ledger.get("evidence_summary") or {}
+        )
+
+        interpretation = evidence_summary.get("interpretation")
+
+        recommendation = (
+            interpretation.get("next_step")
+            if isinstance(interpretation, dict)
+            else None
+        )
+
+        # ------------------------------------------------------
+        # SCIENTIFIC GATE — BEFORE DESIGNER INVOCATION
+        # ------------------------------------------------------
+
+        gate = decide_campaign_next_step(
+            campaign,
+            recommendation=recommendation,
+            proposed_status=None,
+            completed_experiments=completed,
+        )
+
+        gate_action = gate["action"]
+
+        if gate_action in {"stop", "complete", "pause"}:
+            update_campaign(
+                db,
+                campaign_id,
+                expected_status="analysing",
+                values={
+                    "status": gate["campaign_status"],
+                    "next_action": (
+                        "none"
+                        if gate_action in {"stop", "complete"}
+                        else "manual_review"
+                    ),
+                    "stop_reason": gate["reason"],
+                },
+            )
+            return
+
+        if gate_action != "design_follow_up":
+            raise RuntimeError(
+                f"Unexpected scientific gate action: {gate_action!r}"
+            )
+
+        # ------------------------------------------------------
+        # DESIGN — ONLY AFTER SCIENTIFIC AUTHORISATION
+        # ------------------------------------------------------
+
         designer_result = build_followup_design(
             session_id=session_id,
             campaign=campaign,
             previous_ledger=previous_ledger,
+            recommendation=recommendation,
         )
+
+        # ------------------------------------------------------
+        # FINAL POLICY — DESIGNER STATUS + SCIENTIFIC GATE
+        # ------------------------------------------------------
 
         decision = decide_campaign_next_step(
             campaign,
+            recommendation=recommendation,
             proposed_status=designer_result["status"],
             completed_experiments=completed,
         )
@@ -1565,10 +1644,20 @@ def _process_campaign_after_completion(
         action = decision["action"]
 
         if action == "stop":
+            if decision["campaign_status"] != campaign.get("status"):
+                update_campaign(
+                    db,
+                    campaign_id,
+                    expected_status="analysing",
+                    values={
+                        "status": decision["campaign_status"],
+                        "next_action": "none",
+                        "stop_reason": decision["reason"],
+                    },
+                )
             return
 
         if action == "complete":
-
             update_campaign(
                 db,
                 campaign_id,
@@ -1579,22 +1668,19 @@ def _process_campaign_after_completion(
                     "stop_reason": decision["reason"],
                 },
             )
-
             return
 
         if action == "pause":
-
             update_campaign(
                 db,
                 campaign_id,
                 expected_status="analysing",
                 values={
                     "status": "paused",
-                    "next_action": "awaiting_clarification",
+                    "next_action": "manual_review",
                     "stop_reason": decision["reason"],
                 },
             )
-
             return
 
         if action not in {
@@ -1605,8 +1691,10 @@ def _process_campaign_after_completion(
                 f"Unknown campaign action: {action}"
             )
 
-        # Move to proposing_next so the persistence layer can
-        # safely append the new proposal.
+        # ------------------------------------------------------
+        # PERSIST THE VALIDATED FOLLOW-UP
+        # ------------------------------------------------------
+
         update_campaign(
             db,
             campaign_id,
@@ -1624,7 +1712,6 @@ def _process_campaign_after_completion(
         )
 
         if action == "auto_queue":
-
             updated_campaign = get_campaign(
                 db,
                 campaign_id,
@@ -1644,7 +1731,7 @@ def _process_campaign_after_completion(
 
             return
 
-        # Semi-auto: persist proposal and wait for user approval.
+        # Semi-auto: persist and wait for explicit human approval.
         update_campaign(
             db,
             campaign_id,
@@ -1660,7 +1747,8 @@ def _process_campaign_after_completion(
             "role": "assistant",
             "content": (
                 "The previous campaign experiment has completed. "
-                "A follow-up proposal is ready for your review.\n\n"
+                "The evidence interpretation supports a controlled "
+                "follow-up proposal, which is ready for your review.\n\n"
                 f"Research question: "
                 f"{persisted['proposal']['research_question']}\n\n"
                 f"Hypothesis: "
@@ -1675,18 +1763,17 @@ def _process_campaign_after_completion(
                 "agent_run_id": persisted["agent_run_id"],
                 "trial_number": persisted["trial_number"],
                 "campaign_mode": "semi_auto",
+                "scientific_recommendation": recommendation,
             },
         }).execute()
 
     except Exception as exc:
-
         logger.exception(
             "Campaign progression failed: %s",
             campaign_id,
         )
 
         try:
-
             current = get_campaign(
                 db,
                 campaign_id,
@@ -1697,7 +1784,6 @@ def _process_campaign_after_completion(
                 "stopped",
                 "failed",
             }:
-
                 update_campaign(
                     db,
                     campaign_id,
@@ -1767,7 +1853,6 @@ def _execute_approved_research(
     if not claim.data:
         return
 
-    # Use the persisted agent_run_id as the shared progress ID.
     job_store.create(job_id=run_id)
 
     job_store.update(
@@ -1783,13 +1868,6 @@ def _execute_approved_research(
         progress: int,
         stage: str,
     ) -> None:
-        """
-        Executor callback.
-
-        The executor supplies actual stage transitions and its
-        duration-aware intermediate progress.
-        """
-
         job_store.update(
             run_id,
             status=JobStatus.RUNNING,
@@ -1802,10 +1880,6 @@ def _execute_approved_research(
         stage: str,
         current_step: str,
     ) -> None:
-        """
-        Update the visible progress and persisted agent-run milestone.
-        """
-
         job_store.update(
             run_id,
             status=JobStatus.RUNNING,
@@ -1832,7 +1906,6 @@ def _execute_approved_research(
 
         campaign_id = ledger.get("campaign_id")
 
-        # Validate the original request.
         proposal = ledger["proposal"]
 
         research_request = ResearchRequest.model_validate(
@@ -1845,8 +1918,6 @@ def _execute_approved_research(
             "executing_research",
         )
 
-        # Existing deterministic executor.
-        # This is the same executor used by Research Cockpit.
         result = execute_research(
             research_request,
             repository=ResearchDataRepository(),
@@ -1875,12 +1946,9 @@ def _execute_approved_research(
             "saving_experiment_to_github",
         )
 
-        # Do not persist a new canonical experiment if the campaign
-        # was stopped after research execution finished.
         if _campaign_stop_requested(db, campaign_id):
             raise ResearchCancelled("Campaign stopped by user.")
-    
-        # Existing canonical experiment persistence.
+
         saved = save_experiment(
             SaveExperimentRequest(
                 research_result=result,
@@ -1928,7 +1996,6 @@ def _execute_approved_research(
         evidence["commit_sha"] = saved["commit_sha"]
         evidence["interpretation"] = interpretation
 
-        # Persist completed ledger entry.
         db.table("research_ledger").update({
             "status": "completed",
             "evidence_summary": evidence,
@@ -1942,7 +2009,6 @@ def _execute_approved_research(
             "updated_at": _now(),
         }).eq("id", ledger_id).execute()
 
-        # Mark run completed.
         db.table("agent_runs").update({
             "status": "completed",
             "current_step": "completed",
@@ -1968,7 +2034,6 @@ def _execute_approved_research(
             },
         )
 
-        # Persist chat response.
         db.table("chat_messages").insert({
             "session_id": session_id,
             "role": "assistant",
@@ -1990,7 +2055,7 @@ def _execute_approved_research(
             "updated_at": _now(),
         }).eq("id", session_id).execute()
 
-        # Campaign progression remains isolated from successful
+        # Campaign progression is isolated from successful
         # experiment persistence.
         if campaign_id:
             try:
@@ -2019,48 +2084,19 @@ def _execute_approved_research(
                     campaign_id,
                 )
 
-            except ResearchCancelled as exc:
-                logger.info(
-                    "Approved research run cancelled by user: %s",
-                    run_id,
-                )
-            
-                try:
-                    db.table("agent_runs").update({
-                        "status": "cancelled",
-                        "current_step": "cancelled_by_user",
-                        "error_message": str(exc),
-                        "completed_at": _now(),
-                        "updated_at": _now(),
-                    }).eq(
-                        "id",
-                        run_id,
-                    ).execute()
-            
-                    db.table("research_ledger").update({
-                        "status": "cancelled",
-                        "decision": {
-                            "execution_status": "cancelled",
-                            "reason": "Campaign stopped by user.",
-                        },
-                        "updated_at": _now(),
-                    }).eq(
-                        "id",
-                        ledger_id,
-                    ).execute()
-            
-                except Exception:
-                    logger.exception(
-                        "Could not persist research cancellation."
-                    )
-            
-                finally:
-                    job_store.update(
-                        run_id,
-                        status=JobStatus.CANCELLED,
-                        stage="Research cancelled by user",
-                        error=str(exc),
-                    )
+    except ResearchCancelled as exc:
+        logger.info(
+            "Approved research run cancelled by user: %s",
+            run_id,
+        )
+
+        _mark_research_cancelled(
+            db,
+            run_id,
+            ledger_id,
+            str(exc),
+        )
+
     except Exception as exc:
         logger.exception(
             "Approved research execution failed: %s",
