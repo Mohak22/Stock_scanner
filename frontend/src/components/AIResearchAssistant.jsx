@@ -246,7 +246,14 @@ function AIResearchMark() {
 
 
 
-function ResearchResults({ run }) {
+function ResearchResults({
+  run,
+  canRefreshCampaign,
+  onRefreshCampaignWorkflow,
+  campaignRefreshBusy,
+  campaignRefreshError,
+  campaignRefreshStatus,
+}) {
   const evidence = run?.output_data?.evidence
 
   if (!evidence) return null
@@ -518,6 +525,52 @@ function ResearchResults({ run }) {
           )}
 
           {renderEvidenceReferences(nextStep.evidence_refs)}
+
+          {nextStep.action === 'follow_up_experiment' &&
+            canRefreshCampaign && (
+              <div className="ai-research-evidence-block">
+
+                <p>
+                  This recommendation is linked to the existing research
+                  campaign. The campaign workflow uses the persisted
+                  recommendation, invokes the LangGraph follow-up Designer,
+                  and saves the resulting proposal for approval.
+                </p>
+
+                <div className="ai-proposal-actions">
+                  <button
+                    type="button"
+                    className="ai-proposal-refresh"
+                    onClick={onRefreshCampaignWorkflow}
+                    disabled={campaignRefreshBusy}
+                  >
+                    {campaignRefreshBusy
+                      ? 'Checking campaign...'
+                      : 'Check campaign follow-up'}
+                  </button>
+                </div>
+
+                {campaignRefreshStatus && (
+                  <p
+                    className="ai-proposal-success"
+                    role="status"
+                  >
+                    {campaignRefreshStatus}
+                  </p>
+                )}
+
+                {campaignRefreshError && (
+                  <p
+                    className="ai-proposal-error"
+                    role="alert"
+                  >
+                    {campaignRefreshError}
+                  </p>
+                )}
+
+              </div>
+            )}
+
         </div>
       </div>
     )
@@ -741,6 +794,14 @@ function ProposalCard({
 
   const [actionError, setActionError] = useState('')
   const [actionStatus, setActionStatus] = useState('')
+  const [campaignRefreshBusy, setCampaignRefreshBusy] =
+    useState(false)
+
+  const [campaignRefreshError, setCampaignRefreshError] =
+    useState('')
+
+  const [campaignRefreshStatus, setCampaignRefreshStatus] =
+    useState('')
 
   if (workflowStatus !== 'proposal_saved' || !ledgerId || !runId) {
     return <MarkdownMessage content={message.content} />
@@ -883,6 +944,142 @@ function ProposalCard({
     }
   }
 
+
+  async function handleRefreshCampaignWorkflow() {
+    if (!campaignId || !runId || !sessionId) {
+      setCampaignRefreshError(
+        'The research campaign, run or session ID is missing.'
+      )
+      return
+    }
+
+    setCampaignRefreshBusy(true)
+    setCampaignRefreshError('')
+    setCampaignRefreshStatus('')
+
+    try {
+      // Refresh the original run and its campaign state.
+      const refreshedRun = await onRefresh(runId)
+
+      // Fetch all persisted conversation messages.
+      // A semi-auto campaign follow-up appears here as
+      // a normal proposal_saved message.
+      const refreshedMessages = await onRefreshMessages(sessionId)
+
+      const campaign =
+        refreshedRun?.campaign ||
+        persisted?.campaign ||
+        null
+
+      const followUpProposal = (
+        Array.isArray(refreshedMessages)
+          ? refreshedMessages
+          : []
+      ).find((item) => {
+        const metadata = item.metadata || {}
+
+        return (
+          item.role === 'assistant' &&
+          metadata.workflow_status === 'proposal_saved' &&
+          String(metadata.campaign_id || '') === String(campaignId) &&
+          String(metadata.ledger_id || '') !== String(ledgerId)
+        )
+      })
+
+      // --------------------------------------------------
+      // SEMI-AUTO CAMPAIGN
+      // --------------------------------------------------
+
+      if (followUpProposal) {
+        setCampaignRefreshStatus(
+          'The campaign follow-up proposal is now available in this conversation. Review its proposal card and approve or reject it there.'
+        )
+
+        return
+      }
+
+      // --------------------------------------------------
+      // AUTO CAMPAIGN
+      // --------------------------------------------------
+
+      if (
+        campaignMode === 'auto' &&
+        campaign?.status === 'running'
+      ) {
+        setCampaignRefreshStatus(
+          'The campaign has queued its next experiment automatically. Monitor the campaign lifecycle above for execution progress.'
+        )
+
+        return
+      }
+
+      // --------------------------------------------------
+      // CAMPAIGN STILL PROCESSING
+      // --------------------------------------------------
+
+      if (
+        campaign?.status === 'analysing' ||
+        campaign?.status === 'proposing_next'
+      ) {
+        setCampaignRefreshStatus(
+          'The campaign is processing the evidence-backed follow-up. No additional proposal has been created from this button. Check again shortly.'
+        )
+
+        return
+      }
+
+      // --------------------------------------------------
+      // PAUSED CAMPAIGN
+      // --------------------------------------------------
+
+      if (campaign?.status === 'paused') {
+        setCampaignRefreshError(
+          campaign.stop_reason ||
+          'The campaign is paused and requires manual review.'
+        )
+
+        return
+      }
+
+      // --------------------------------------------------
+      // TERMINAL OR OTHER STATES
+      // --------------------------------------------------
+
+      if (campaign?.status === 'completed') {
+        setCampaignRefreshStatus(
+          'The research campaign has completed its configured experiment limit.'
+        )
+
+        return
+      }
+
+      if (
+        campaign?.status === 'stopped' ||
+        campaign?.status === 'failed'
+      ) {
+        setCampaignRefreshError(
+          campaign.stop_reason ||
+          `The campaign is ${campaign.status}.`
+        )
+
+        return
+      }
+
+      setCampaignRefreshStatus(
+        `Campaign status: ${campaign?.status || 'Unavailable'}. Refresh the status again if the follow-up is still being processed.`
+      )
+
+    } catch (error) {
+      setCampaignRefreshError(
+        error.message ||
+        'Could not refresh the campaign workflow.'
+      )
+
+    } finally {
+      setCampaignRefreshBusy(false)
+    }
+  }
+
   return (
     <div className="ai-proposal-card">
       <div className="ai-proposal-card-header">
@@ -966,9 +1163,18 @@ function ProposalCard({
         )}
       </div>
 
+
       {runState === 'completed' && persisted?.run && (
-        <ResearchResults run={persisted.run} />
+        <ResearchResults
+          run={persisted.run}
+          canRefreshCampaign={Boolean(campaignId)}
+          onRefreshCampaignWorkflow={handleRefreshCampaignWorkflow}
+          campaignRefreshBusy={campaignRefreshBusy}
+          campaignRefreshError={campaignRefreshError}
+          campaignRefreshStatus={campaignRefreshStatus}
+        />
       )}
+
 
       {shouldTrackRun && (
         <div className="ai-proposal-progress">
@@ -1153,8 +1359,9 @@ export default function AIResearchAssistant() {
   const inputRef = useRef(null)
   const pendingMessageIdRef = useRef(null)
 
+
   const loadMessages = useCallback(async (sessionId) => {
-    if (!sessionId) return
+    if (!sessionId) return []
 
     const data = await api(
       `/ai-research/sessions/${sessionId}/messages`
@@ -1194,7 +1401,12 @@ export default function AIResearchAssistant() {
       ...current,
       ...Object.fromEntries(statuses.filter(Boolean))
     }))
+
+    // Return the freshly loaded messages so the campaign
+    // recommendation UI can identify its persisted follow-up.
+    return rows
   }, [])
+
 
   const loadSessions = useCallback(async () => {
     const data = await api('/ai-research/sessions')

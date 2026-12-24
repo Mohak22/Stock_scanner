@@ -1183,36 +1183,40 @@ For validation_assessment, select exactly one:
 - insufficient
 
 ============================================================
-NEXT-STEP DECISION
+NEXT-STEP PLACEHOLDER — PYTHON OWNS THE DECISION
 ============================================================
 
-Select exactly one action:
+The next_step field is mandatory for the structured output schema.
 
-follow_up_experiment:
-- Only when development and validation evidence justify a controlled
-  follow-up.
-- Include a measurable research question.
-- Include a measurable hypothesis.
-- Describe exactly one single_change.
-- Include supporting development and validation evidence references.
+However, you MUST NOT choose or design the next experiment.
 
-collect_more_evidence:
-- Use when validation is missing, observations are inadequate,
-  or the evidence is not sufficient to justify another experiment.
+A deterministic Python recommendation engine will replace this
+field after your structured interpretation has been validated.
 
-stop_research:
-- Use when the evidence does not justify continuing the current
-  research direction.
+Always return this placeholder:
 
-no_recommendation:
-- Use when no defensible action can be selected from the evidence.
+{{
+  "action": "no_recommendation",
+  "title": "Awaiting deterministic evidence assessment",
+  "rationale": "Python will select the next step from measured development and validation evidence.",
+  "evidence_refs": [],
+  "research_question": null,
+  "hypothesis": null,
+  "single_change": null
+}}
 
-Do not invent an experiment simply to fill the recommendation field.
-Do not optimise repeatedly for the best historical return.
+Do not generate a research question, hypothesis, feature filter,
+threshold change, or experimental direction in this placeholder.
+
+Never include a final-holdout path in next_step.evidence_refs.
+
+Continue to interpret the supplied findings, validation evidence,
+limitations, and overall assessment normally.
 
 ============================================================
 OUTPUT
 ============================================================
+
 
 Return only the structured ResearchInterpretation schema.
 
@@ -1321,6 +1325,68 @@ Research evidence:
         ),
         usage,
     )
+
+
+def _interpret_evidence_with_evidence_driven_recommendation(
+    evidence: dict,
+    research_request,
+) -> tuple[dict, dict]:
+    """
+    Run the structured LLM interpretation, then replace its next-step
+    suggestion with the deterministic evidence-driven recommendation.
+
+    Gemini interprets the results.
+    Python determines the next research direction.
+    """
+
+    from api.research_assistant.interpretation import (
+        InterpretationPayload,
+        ResearchInterpretation,
+        validate_interpretation_references,
+    )
+
+    from api.research_assistant.recommendations import (
+        build_evidence_driven_recommendation,
+    )
+
+    interpretation, usage = _interpret_evidence(evidence)
+
+    # Preserve the existing graceful fallback when AI interpretation
+    # is unavailable. Campaign progression will pause safely because
+    # no structured recommendation exists.
+    if not isinstance(interpretation, dict):
+        return interpretation, usage
+
+    recommendation = build_evidence_driven_recommendation(
+        evidence=evidence,
+        research_request=research_request,
+        interpretation_status=interpretation.get("status"),
+    )
+
+    # Replace the LLM-generated next_step entirely.
+    # All other structured interpretation fields are preserved.
+    interpretation_data = dict(interpretation)
+    interpretation_data["next_step"] = recommendation
+
+    validated = ResearchInterpretation.model_validate(
+        interpretation_data
+    )
+
+    # Validate every reference again against the actual compact
+    # evidence supplied to the interpretation workflow.
+    validate_interpretation_references(
+        validated,
+        evidence,
+    )
+
+    return (
+        InterpretationPayload(
+            validated.model_dump(mode="json")
+        ),
+        usage,
+    )
+
+
 # ============================================================
 # CAMPAIGN COMPLETION AND PROGRESSION
 # ============================================================
@@ -1977,7 +2043,10 @@ def _execute_approved_research(
 
         try:
             interpretation, interpretation_usage = (
-                _interpret_evidence(evidence)
+                _interpret_evidence_with_evidence_driven_recommendation(
+                    evidence,
+                    research_request,
+                )
             )
 
         except Exception:
