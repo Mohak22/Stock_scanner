@@ -245,6 +245,7 @@ function AIResearchMark() {
 
 
 
+
 function ResearchResults({ run }) {
   const evidence = run?.output_data?.evidence
 
@@ -278,6 +279,56 @@ function ResearchResults({ run }) {
     String(key)
       .replaceAll('_', ' ')
       .replace(/\b\w/g, (letter) => letter.toUpperCase())
+
+  const resolveEvidenceReference = (path) => {
+    if (!path) return undefined
+
+    return String(path)
+      .split('.')
+      .reduce(
+        (current, key) => {
+          if (current === null || current === undefined) {
+            return undefined
+          }
+
+          return current[key]
+        },
+        evidence
+      )
+  }
+
+  const renderEvidenceReferences = (references) => {
+    if (!Array.isArray(references) || references.length === 0) {
+      return null
+    }
+
+    return (
+      <div className="ai-research-evidence-block">
+        <h6>Supporting evidence</h6>
+
+        <ul>
+          {references.map((path) => {
+            const value = resolveEvidenceReference(path)
+
+            const displayValue =
+              value === undefined
+                ? 'Unavailable'
+                : typeof value === 'object'
+                  ? JSON.stringify(value)
+                  : String(value)
+
+            return (
+              <li key={path}>
+                <code>{path}</code>
+                {' → '}
+                <strong>{displayValue}</strong>
+              </li>
+            )
+          })}
+        </ul>
+      </div>
+    )
+  }
 
   const renderValue = (value, depth = 0) => {
     if (value === null || value === undefined) {
@@ -330,6 +381,148 @@ function ResearchResults({ run }) {
     return <span>{String(value)}</span>
   }
 
+  const interpretation = evidence.interpretation
+
+  const isStructuredInterpretation =
+    interpretation !== null &&
+    typeof interpretation === 'object' &&
+    !Array.isArray(interpretation)
+
+  const renderStructuredInterpretation = () => {
+    const findings = interpretation.findings || []
+    const limitations = interpretation.limitations || []
+    const validation = interpretation.validation_assessment || {}
+    const nextStep = interpretation.next_step || {}
+
+    return (
+      <div className="ai-research-interpretation">
+        <div className="ai-research-interpretation-status">
+          <strong>
+            Overall assessment:
+          </strong>
+          {' '}
+          {formatLabel(
+            interpretation.overall_assessment || 'not_assessed'
+          )}
+          {' · '}
+          {formatLabel(interpretation.status || 'unknown')}
+        </div>
+
+        <p>
+          {interpretation.executive_summary}
+        </p>
+
+        <div className="ai-research-evidence-section">
+          <h5>Research question</h5>
+          <p>{interpretation.research_question || 'Not supplied'}</p>
+
+          <h5>Hypothesis</h5>
+          <p>{interpretation.hypothesis || 'Not supplied'}</p>
+        </div>
+
+        <div className="ai-research-evidence-section">
+          <h5>Key findings</h5>
+
+          {findings.length > 0 ? (
+            findings.map((finding, index) => (
+              <div
+                className="ai-research-evidence-block"
+                key={`${finding.title}-${index}`}
+              >
+                <strong>{finding.title}</strong>
+
+                <p>
+                  <span className="ai-research-interpretation-status">
+                    {formatLabel(finding.stage)}
+                    {' · '}
+                    {formatLabel(finding.category)}
+                  </span>
+                </p>
+
+                <p>{finding.explanation}</p>
+
+                {renderEvidenceReferences(finding.evidence_refs)}
+              </div>
+            ))
+          ) : (
+            <p>No decision-relevant findings were returned.</p>
+          )}
+        </div>
+
+        <div className="ai-research-evidence-section">
+          <h5>Validation assessment</h5>
+
+          <p>
+            <strong>
+              {formatLabel(validation.status || 'not_available')}
+            </strong>
+          </p>
+
+          <p>
+            {validation.explanation || 'No validation assessment available.'}
+          </p>
+
+          {renderEvidenceReferences(validation.evidence_refs)}
+        </div>
+
+        <div className="ai-research-evidence-section">
+          <h5>Limitations</h5>
+
+          {limitations.length > 0 ? (
+            <ul>
+              {limitations.map((limitation, index) => (
+                <li key={`${limitation.category}-${index}`}>
+                  <strong>
+                    {formatLabel(limitation.category)}
+                  </strong>
+                  {': '}
+                  {limitation.description}
+
+                  {renderEvidenceReferences(
+                    limitation.evidence_refs
+                  )}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>No additional limitations were returned.</p>
+          )}
+        </div>
+
+        <div className="ai-research-evidence-section">
+          <h5>Recommended next step</h5>
+
+          <p>
+            <strong>{nextStep.title || 'No recommendation'}</strong>
+          </p>
+
+          <p>
+            <span className="ai-research-interpretation-status">
+              Action: {formatLabel(nextStep.action || 'no_recommendation')}
+            </span>
+          </p>
+
+          <p>{nextStep.rationale || 'No rationale supplied.'}</p>
+
+          {nextStep.action === 'follow_up_experiment' && (
+            <>
+              <h6>Research question</h6>
+              <p>{nextStep.research_question}</p>
+
+              <h6>Hypothesis</h6>
+              <p>{nextStep.hypothesis}</p>
+
+              <h6>Single controlled change</h6>
+              <p>{nextStep.single_change}</p>
+            </>
+          )}
+
+          {renderEvidenceReferences(nextStep.evidence_refs)}
+        </div>
+      </div>
+    )
+  }
+
   return (
     <section className="ai-research-results">
       <h4>Experiment results and interpretation</h4>
@@ -346,10 +539,15 @@ function ResearchResults({ run }) {
         </p>
       )}
 
-      {evidence.interpretation ? (
+      {isStructuredInterpretation ? (
+        <>
+          <h5>AI research interpretation</h5>
+          {renderStructuredInterpretation()}
+        </>
+      ) : typeof interpretation === 'string' && interpretation.trim() ? (
         <div className="ai-research-interpretation">
           <h5>AI interpretation</h5>
-          <MarkdownMessage content={evidence.interpretation} />
+          <MarkdownMessage content={interpretation} />
         </div>
       ) : (
         <p role="status">

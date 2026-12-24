@@ -906,9 +906,13 @@ def _compact_evidence(result: dict) -> dict:
 
 def _interpret_evidence(
     evidence: dict,
-) -> tuple[str, dict]:
+) -> tuple[dict, dict]:
     """
-    Interpret deterministic research evidence without inventing metrics.
+    Produce a structured interpretation grounded in deterministic
+    research evidence.
+
+    The LLM cannot introduce new metrics or use unsupported evidence
+    references. Python validates every reference before persistence.
     """
 
     import json
@@ -916,6 +920,13 @@ def _interpret_evidence(
 
     from google import genai
     from google.genai import types
+
+    from api.research_assistant.interpretation import (
+        InterpretationPayload,
+        ResearchInterpretation,
+        collect_evidence_reference_paths,
+        validate_interpretation_references,
+    )
 
     api_key = os.getenv("GEMINI_API_KEY")
 
@@ -929,9 +940,9 @@ def _interpret_evidence(
         "gemini-3.5-flash-lite",
     )
 
-    client = genai.Client(
-        api_key=api_key
-    )
+    client = genai.Client(api_key=api_key)
+
+    research_config = evidence.get("research_config") or {}
 
     evidence_json = json.dumps(
         evidence,
@@ -939,168 +950,235 @@ def _interpret_evidence(
         separators=(",", ":"),
     )
 
+    reference_paths = collect_evidence_reference_paths(
+        evidence
+    )
+
+    reference_catalog = json.dumps(
+        reference_paths,
+        separators=(",", ":"),
+    )
+
     prompt = f"""
-You are the quantitative research analyst for a stock research system.
+You are the quantitative research analyst for Stock Scanner.
 
-The deterministic research engine has already calculated all metrics.
-Your responsibility is to interpret the supplied evidence, not perform
-calculations.
+Your task is to interpret deterministic research evidence and return
+one structured ResearchInterpretation object.
 
+The Python research engine is the source of truth.
+You do not calculate, estimate, reconstruct or invent metrics.
+
+============================================================
 NON-NEGOTIABLE RULES
+============================================================
 
-1. Never invent, estimate, recalculate, or assume a metric.
-2. Use only values explicitly present in the supplied evidence.
-3. Do not confuse signal_count with independent observations.
-4. Do not claim statistical significance merely because a return is
-   positive or a p-value is small.
-5. Do not describe an experiment as profitable, tradable, or robust
-   based solely on historical average returns.
-6. Clearly distinguish gross returns from net returns after costs.
-7. Mention transaction-cost assumptions and excluded costs when supplied.
-8. Treat survivorship sensitivity as a descriptive concentration stress
-   test, not proof that survivorship bias has been eliminated.
-9. Do not claim random-baseline comparisons establish profitability.
-10. Explicitly identify missing evidence and warnings.
+1. Use only the supplied research evidence.
+2. Never invent a return, count, sample size, p-value, percentage,
+   date, feature value or statistical conclusion.
+3. Never confuse signal counts with independent statistical samples.
+4. Never call a result statistically significant unless the supplied
+   evidence explicitly supports that statement.
+5. Never describe historical average returns alone as profitability,
+   tradability or robustness.
+6. Distinguish gross returns from estimated net returns.
+7. Mention cost assumptions and excluded costs when supplied.
+8. Random-baseline comparisons do not prove profitability.
+9. Survivorship sensitivity is a concentration stress test, not proof
+   that survivorship bias has been eliminated.
+10. State missing evidence instead of filling gaps with assumptions.
 
-FEATURE DEFINITIONS
+============================================================
+EVIDENCE REFERENCES — STRICT
+============================================================
 
-Stock RSI:
-- Uses RSI(9).
-- Buckets are below 30, 30–40, 40–50, 50–60, 60–70, above 70.
+The evidence_reference_catalog contains the exact scalar paths
+available for supporting claims.
 
-Market RSI:
-- Uses NIFTY 50 RSI(9).
-- Buckets are below 40, 40–60, above 60.
+Every finding MUST reference one or more exact paths from this catalog.
 
-Relative volume:
-- Today's traded volume divided by the average volume of the preceding
-  20 completed sessions.
-- Today's volume is excluded from its own baseline.
-- Buckets are below 0.9, 0.9–1.5, 1.5–2.0, above 2.0.
+Do not create, modify, abbreviate or guess evidence paths.
 
-Stock trend:
-- UPTREND when close > EMA10 and EMA10 > EMA30.
-- DOWNTREND when close < EMA10 and EMA10 < EMA30.
-- SIDEWAYS otherwise, after sufficient indicator history.
+The validation assessment must reference development or validation
+evidence only.
 
-Market trend:
-- Uses the same EMA10/EMA30 definitions on NIFTY 50.
-- It is separate from the market regime classification.
+A follow-up recommendation must:
+- Reference only development and validation evidence.
+- Include at least one validation evidence reference.
+- Explain the specific uncertainty it intends to resolve.
+- Propose exactly one isolated research change.
 
-Market regime:
-- Existing 20-session NIFTY 50 trailing-return classification.
-- BULL, NEUTRAL, BEAR.
-- Do not conflate market trend and market regime.
+Never include a final-holdout path in next_step.evidence_refs.
 
-Delivery percentage comparison:
-- Delivery information is available with a one-session delay.
-- For a signal on session T, the latest available delivery percentage
-  is from T-1.
-- Compare DELIV_PER[T-1] against the average of the five observations
-  immediately preceding it: T-6 through T-2.
-- The latest available observation is excluded from its own baseline.
-- A ratio above 1 means latest available delivery percentage is above
-  the preceding five-session average.
-- A ratio below 1 means it is below that average.
-- Missing delivery observations remain missing.
-- Never describe this as same-day delivery information.
-- Do not infer causality or accumulation from a high delivery ratio.
+Final-holdout results may be discussed in findings, but they must
+never be used to design, justify or select the next experiment.
 
-SAMPLE QUALITY
+If the validation stage is missing or lacks substantive evidence,
+do not recommend a follow-up experiment. Recommend collecting
+validation evidence or state that no recommendation is justified.
 
-- Every feature bucket reports its signal count.
-- Buckets below 30 observations are marked LOW_SAMPLE.
-- Do not present low-sample results as reliable evidence.
-- Signal counts are not necessarily independent statistical samples.
-
+============================================================
 STAGE DISCIPLINE
+============================================================
 
 DEVELOPMENT:
-- Treat as exploratory evidence.
-- Identify patterns worth investigating, not conclusions.
+- Exploratory evidence only.
+- Identify patterns worth investigating.
+- Do not present exploratory findings as established conclusions.
 
 VALIDATION:
-- Check whether development observations are directionally consistent
+- Assess whether development findings are directionally consistent
   in the unseen validation period.
-- Highlight material deterioration, instability, or contradictory results.
-- Validation is not a substitute for final holdout evaluation.
+- Identify deterioration, improvement, contradiction or mixed results.
+- Do not hide material instability.
 
 FINAL HOLDOUT:
-- Treat as final evaluation of a previously frozen protocol.
-- Report separately.
-- Never recommend changing thresholds, features, dates, or the hypothesis
-  based on holdout results.
-- Never use holdout evidence to design the next experiment.
+- Treat as final evaluation of a frozen protocol.
+- Report it separately.
+- Never use it to select the next experiment.
 
-QUANTITATIVE ANALYSIS
+============================================================
+FEATURE DEFINITIONS
+============================================================
 
-Where supplied, examine:
-- Signal counts and observation counts.
+Stock RSI:
+- RSI(9).
+- Buckets: below 30, 30–40, 40–50, 50–60, 60–70, above 70.
+
+Market RSI:
+- NIFTY 50 RSI(9).
+- Buckets: below 40, 40–60, above 60.
+
+Relative volume:
+- Today's traded volume divided by the average volume of the
+  preceding 20 completed sessions.
+- Today's volume is excluded from its own baseline.
+
+Stock trend:
+- UPTREND: close > EMA10 and EMA10 > EMA30.
+- DOWNTREND: close < EMA10 and EMA10 < EMA30.
+- SIDEWAYS: other observations after sufficient indicator history.
+
+Market trend:
+- Same EMA10/EMA30 definitions on NIFTY 50.
+- Separate from the market regime classification.
+
+Market regime:
+- Existing 20-session NIFTY 50 trailing-return classification:
+  BULL, NEUTRAL, BEAR.
+- Do not confuse market trend with market regime.
+
+Delivery percentage comparison:
+- Delivery information has a one-session delay.
+- For signal session T, latest available delivery percentage is T-1.
+- Compare DELIV_PER[T-1] against the average of T-6 through T-2.
+- The latest available observation is excluded from its own baseline.
+- Missing delivery observations remain missing.
+- Do not infer causality or accumulation.
+
+Sample quality:
+- Feature buckets below 30 observations are LOW_SAMPLE.
+- Do not present low-sample buckets as reliable evidence.
+- Mention sample counts alongside important findings.
+
+============================================================
+ANALYSIS REQUIREMENTS
+============================================================
+
+Review the following where supplied:
+
+- Signal counts and valid outcome observations.
 - Average and median forward returns.
 - Positive-return percentages.
 - Market-relative and excess returns.
-- Performance across evaluation horizons.
-- Feature bucket differences and bucket sample sizes.
-- Bull, neutral, and bear regime differences.
-- Gross versus net performance after transaction costs.
-- Random-baseline comparisons and correction method.
-- Concentration and survivorship sensitivity.
-- Warnings and sample-quality limitations.
+- Performance across horizons.
+- Feature bucket differences and sample quality.
+- Market regime differences.
+- Gross versus net performance.
+- Random baseline and multiple-testing corrections.
+- Concentration sensitivity and survivorship limitations.
+- Cost assumptions, exclusions and research warnings.
 
-For feature buckets:
-- Compare only groups with supplied evidence.
-- Mention sample sizes alongside important observations.
-- Avoid strong conclusions from thin groups.
-- Do not assume that the best-performing bucket is a valid trading threshold.
-- Do not infer causality from associations.
+Do not rank buckets as trading thresholds merely because one
+has the highest historical average return.
 
-For multiple testing:
-- Respect the correction method actually reported.
-- Do not imply correction covers experiments or repeated runs unless stated.
+Avoid strong conclusions where observations are sparse.
 
-NEXT EXPERIMENT
+============================================================
+ASSESSMENT RULES
+============================================================
 
-Recommend at most ONE next experiment.
+Use overall_assessment as follows:
 
-Base it only on development and validation evidence.
-Never use final-holdout results to choose the next experiment.
+potential_signal:
+- Evidence is worth further investigation.
+- This is not a claim of profitability or robustness.
 
-The next experiment should:
-- Test one clearly stated uncertainty.
-- Change only the minimum necessary research dimension.
-- Preserve the existing research universe and evaluation protocol unless
-  evidence specifically justifies a controlled change.
-- Avoid repeatedly searching thresholds for the best historical return.
-- If evidence is insufficient, recommend stopping or collecting better
-  evidence rather than inventing another experiment.
+mixed_evidence:
+- Results differ materially across stages, horizons or dimensions.
 
-OUTPUT FORMAT
+weak_evidence:
+- Available evidence does not provide meaningful support.
 
-## 1. Research question and hypothesis
-Briefly explain what was tested.
+inconclusive:
+- Evidence is insufficient or conflicting for a reliable assessment.
 
-## 2. Quantitative findings
-Present the most decision-relevant observations.
-Identify stage, horizon, metric, and sample size wherever available.
+not_assessed:
+- There is not enough substantive evidence to assess the hypothesis.
 
-## 3. Validation and robustness
-Compare development and validation.
-Discuss net-of-cost evidence, random baseline, concentration sensitivity,
-and warnings where available.
-Discuss final holdout separately, if present.
+For validation_assessment, select exactly one:
+- consistent
+- deteriorated
+- improved
+- mixed
+- not_available
+- insufficient
 
-## 4. Limitations
-State what the evidence does not establish.
-Mention sample limitations, multiple-testing limitations, temporal
-dependence, overlapping outcomes, or excluded costs when relevant.
+============================================================
+NEXT-STEP DECISION
+============================================================
 
-## 5. Recommended next step
-Give at most one controlled next experiment, based only on development
-and validation. If no defensible next step exists, say so.
+Select exactly one action:
 
-Be specific, concise, and critical. Prefer evidence over generic commentary.
+follow_up_experiment:
+- Only when development and validation evidence justify a controlled
+  follow-up.
+- Include a measurable research question.
+- Include a measurable hypothesis.
+- Describe exactly one single_change.
+- Include supporting development and validation evidence references.
 
-RESEARCH EVIDENCE:
+collect_more_evidence:
+- Use when validation is missing, observations are inadequate,
+  or the evidence is not sufficient to justify another experiment.
+
+stop_research:
+- Use when the evidence does not justify continuing the current
+  research direction.
+
+no_recommendation:
+- Use when no defensible action can be selected from the evidence.
+
+Do not invent an experiment simply to fill the recommendation field.
+Do not optimise repeatedly for the best historical return.
+
+============================================================
+OUTPUT
+============================================================
+
+Return only the structured ResearchInterpretation schema.
+
+The research question and hypothesis must be taken from the supplied
+research configuration. Do not rewrite them into a different hypothesis.
+
+Keep findings concise and decision-relevant.
+
+Research configuration:
+{json.dumps(research_config, default=str, separators=(",", ":"))}
+
+Evidence reference catalog:
+{reference_catalog}
+
+Research evidence:
 {evidence_json}
 """
 
@@ -1108,9 +1186,52 @@ RESEARCH EVIDENCE:
         model=model,
         contents=prompt,
         config=types.GenerateContentConfig(
-            temperature=0.2,
-            max_output_tokens=1100,
+            temperature=0.1,
+            max_output_tokens=1800,
+            response_mime_type="application/json",
+            response_schema=ResearchInterpretation,
         ),
+    )
+
+    parsed = getattr(
+        response,
+        "parsed",
+        None,
+    )
+
+    if isinstance(parsed, ResearchInterpretation):
+        interpretation = parsed
+
+    elif isinstance(parsed, dict):
+        interpretation = ResearchInterpretation.model_validate(
+            parsed
+        )
+
+    else:
+        response_text = getattr(
+            response,
+            "text",
+            None,
+        )
+
+        if not response_text:
+            raise RuntimeError(
+                "Gemini returned an empty structured interpretation."
+            )
+
+        try:
+            interpretation = ResearchInterpretation.model_validate_json(
+                response_text
+            )
+        except Exception as exc:
+            raise RuntimeError(
+                "Gemini returned an invalid structured interpretation: "
+                f"{exc}"
+            ) from exc
+
+    validate_interpretation_references(
+        interpretation,
+        evidence,
     )
 
     usage_metadata = getattr(
@@ -1142,21 +1263,15 @@ RESEARCH EVIDENCE:
             ) or 0
         ),
         "provider": "gemini",
+        "model": model,
     }
 
-    interpretation = getattr(
-        response,
-        "text",
-        None,
+    return (
+        InterpretationPayload(
+            interpretation.model_dump(mode="json")
+        ),
+        usage,
     )
-
-    if not interpretation:
-        raise RuntimeError(
-            "Gemini returned an empty interpretation."
-        )
-
-    return interpretation, usage
-
 # ============================================================
 # CAMPAIGN COMPLETION AND PROGRESSION
 # ============================================================
