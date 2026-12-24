@@ -1182,3 +1182,528 @@
   color: #8ca9bb;
   font-size: 11px;
 }
+
+/* ============================================================
+   RESEARCH INTELLIGENCE — V1
+   ============================================================ */
+
+.ai-research-results {
+  padding: 17px;
+  border-color: #23445a;
+  background: #07131f;
+}
+
+.ai-research-results-heading {
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.ai-research-results-heading h4 {
+  margin-top: 5px;
+  color: #e2f2fb;
+  font-size: 17px;
+}
+
+.ai-research-section-label {
+  display: block;
+  color: #56c8df;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 1.25px;
+}
+
+.ai-research-run-id {
+  color: #829bad;
+  font-size: 10px;
+}
+
+.ai-research-run-id code,
+.ai-research-results code {
+  overflow-wrap: anywhere;
+}
+
+.ai-research-intelligence {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.ai-research-overview,
+.ai-research-next-step,
+.ai-research-intelligence-section,
+.ai-research-validation,
+.ai-research-limitations {
+  min-width: 0;
+  padding: 15px;
+  border: 1px solid #1d3b50;
+  border-radius: 9px;
+  background: #091a28;
+}
+
+.ai-research-overview {
+  border-color: #28536b;
+  background: linear-gradient(
+    145deg,
+    #0d2638 0%,
+    #091a28 72%
+  );
+}
+
+.ai-research-overview-heading,
+.ai-research-next-step-heading,
+.ai-research-section-heading,
+.ai-research-finding-heading,
+.ai-research-raw-evidence-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.ai-research-overview h5,
+.ai-research-next-step h5,
+.ai-research-intelligence h5,
+.ai-research-raw-evidence h5 {
+  margin: 5px 0 0;
+  color: #e4f3fb;
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.ai-research-executive-summary {
+  margin: 13px 0;
+  color: #c4d8e5;
+  font-size: 12px;
+  line-height: 1.8;
+}
+
+.ai-research-status-group {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.ai-research-status,
+.ai-research-action {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 8px;
+  border: 1px solid #34536a;
+  border-radius: 5px;
+  background: #102638;
+  color: #b9d4e2;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.35px;
+  text-transform: uppercase;
+}
+
+.ai-research-status-complete,
+.ai-research-status-consistent,
+.ai-research-status-improved {
+  border-color: #276b61;
+  background: #0c2b2b;
+  color: #7fe0c0;
+}
+
+.ai-research-status-insufficient_evidence,
+.ai-research-status-insufficient,
+.ai-research-status-deteriorated {
+  border-color: #795b36;
+  background: #302416;
+  color: #e8bd7b;
+}
+
+.ai-research-status-mixed,
+.ai-research-status-mixed_evidence,
+.ai-research-status-inconclusive,
+.ai-research-status-not_assessed {
+  border-color: #66563c;
+  background: #292519;
+  color: #d8c28e;
+}
+
+.ai-research-question-grid,
+.ai-research-proposal-details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  margin-top: 14px;
+}
+
+.ai-research-question-grid > div,
+.ai-research-proposal-details > div {
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid #203d51;
+  border-radius: 6px;
+  background: rgba(5, 17, 27, 0.55);
+}
+
+.ai-research-question-grid span,
+.ai-research-proposal-details span {
+  display: block;
+  margin-bottom: 6px;
+  color: #6f9bb0;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.65px;
+  text-transform: uppercase;
+}
+
+.ai-research-question-grid p,
+.ai-research-proposal-details p {
+  margin: 0;
+  color: #c8dbe6;
+  font-size: 11px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.ai-research-next-step {
+  border-color: #286078;
+  background: #0a1e2d;
+}
+
+.ai-research-next-step-heading {
+  align-items: center;
+}
+
+.ai-research-next-step > p,
+.ai-research-validation > p {
+  margin: 12px 0 0;
+  color: #c1d4df;
+  font-size: 11px;
+  line-height: 1.75;
+}
+
+.ai-research-action-follow_up_experiment {
+  border-color: #27718a;
+  background: #103447;
+  color: #83dff0;
+}
+
+.ai-research-action-collect_more_evidence {
+  border-color: #77613b;
+  background: #302819;
+  color: #e7c98c;
+}
+
+.ai-research-action-stop_research,
+.ai-research-action-no_recommendation {
+  border-color: #596a78;
+  background: #1a2934;
+  color: #b2c3ce;
+}
+
+.ai-research-proposal-details {
+  grid-template-columns: 1fr;
+}
+
+.ai-research-campaign-link {
+  margin-top: 13px;
+  padding-top: 12px;
+  border-top: 1px solid #23445a;
+}
+
+.ai-research-campaign-link > p {
+  color: #91adbf;
+  font-size: 10px;
+  line-height: 1.65;
+}
+
+.ai-research-intelligence-section,
+.ai-research-validation,
+.ai-research-limitations {
+  background: #081824;
+}
+
+.ai-research-section-heading {
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.ai-research-count {
+  color: #7895a8;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.ai-research-findings,
+.ai-research-limitation-list {
+  display: grid;
+  gap: 9px;
+}
+
+.ai-research-finding,
+.ai-research-limitation {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #1d394c;
+  border-radius: 7px;
+  background: #0a1d2b;
+}
+
+.ai-research-finding h6,
+.ai-research-limitation strong {
+  margin: 0;
+  color: #d9edf6;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.ai-research-finding-heading {
+  align-items: center;
+}
+
+.ai-research-finding-heading > span {
+  color: #7898ad;
+  font-size: 9px;
+  text-align: right;
+}
+
+.ai-research-finding > p,
+.ai-research-limitation > p {
+  margin: 9px 0 0;
+  color: #b8cbd7;
+  font-size: 11px;
+  line-height: 1.75;
+}
+
+.ai-research-validation {
+  border-color: #285064;
+}
+
+.ai-research-limitations {
+  border-color: #574a37;
+  background: #171b20;
+}
+
+.ai-research-limitations .ai-research-section-label {
+  color: #d0ad75;
+}
+
+.ai-research-limitations h5 {
+  color: #e3d6bd;
+}
+
+.ai-research-limitation {
+  border-color: #4a4031;
+  background: #1c2024;
+}
+
+.ai-research-limitation strong {
+  color: #e1c48f;
+}
+
+.ai-research-empty {
+  margin: 10px 0 0;
+  color: #849bad;
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+.ai-research-reference-list {
+  display: grid;
+  gap: 5px;
+  margin-top: 11px;
+}
+
+.ai-research-reference-list h6 {
+  margin: 0 0 3px;
+  color: #6f9eb4;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+}
+
+.ai-research-reference {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(80px, 1fr);
+  gap: 9px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: #071521;
+  font-size: 9px;
+  line-height: 1.5;
+}
+
+.ai-research-reference span {
+  color: #7e9caf;
+  overflow-wrap: anywhere;
+  font-family: Consolas, monospace;
+}
+
+.ai-research-reference strong {
+  color: #c5e0eb;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.ai-research-fallback {
+  margin-top: 13px;
+  padding: 13px;
+  border: 1px solid #5b4c34;
+  border-radius: 7px;
+  background: #211d16;
+  color: #e4c58e;
+  font-size: 11px;
+}
+
+.ai-research-fallback p {
+  margin: 7px 0 0;
+  color: #c5b99f;
+  line-height: 1.65;
+}
+
+.ai-research-raw-evidence {
+  margin-top: 19px;
+  padding-top: 15px;
+  border-top: 1px solid #20394b;
+}
+
+.ai-research-raw-evidence-heading {
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.ai-research-raw-evidence-heading > span {
+  color: #718da0;
+  font-size: 9px;
+  text-align: right;
+}
+
+.ai-research-stage {
+  margin-top: 7px;
+  padding: 10px 11px;
+  border: 1px solid #1d394c;
+  border-radius: 7px;
+  background: #091a27;
+}
+
+.ai-research-stage > summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  color: #cce1ec;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 700;
+  list-style-position: inside;
+}
+
+.ai-research-stage > summary small {
+  color: #6e8ca0;
+  font-size: 9px;
+  font-weight: 500;
+}
+
+.ai-research-stage-section {
+  margin: 10px 0 0;
+  padding: 9px;
+  border: 1px solid #1b3447;
+  border-radius: 5px;
+  background: #071521;
+}
+
+.ai-research-stage-section > summary {
+  color: #9fc6d7;
+  cursor: pointer;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.ai-research-stage-warnings {
+  margin-top: 12px;
+  padding: 10px;
+  border-left: 2px solid #a67b42;
+  background: #211d16;
+}
+
+.ai-research-stage-warnings h6 {
+  margin: 0 0 7px;
+  color: #e0bf85;
+}
+
+.ai-research-evidence-list {
+  display: grid;
+  gap: 7px;
+  margin: 10px 0;
+}
+
+.ai-research-evidence-list > div {
+  display: grid;
+  grid-template-columns: minmax(110px, 0.8fr) minmax(0, 1.5fr);
+  gap: 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #1a3041;
+}
+
+.ai-research-evidence-list dt {
+  color: #7899ad;
+  font-size: 10px;
+}
+
+.ai-research-evidence-list dd {
+  min-width: 0;
+  margin: 0;
+  color: #c6d8e3;
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+
+.ai-research-stage pre {
+  max-width: 100%;
+  overflow: auto;
+}
+
+@media (max-width: 620px) {
+  .ai-research-results {
+    padding: 11px;
+  }
+
+  .ai-research-overview,
+  .ai-research-next-step,
+  .ai-research-intelligence-section,
+  .ai-research-validation,
+  .ai-research-limitations {
+    padding: 11px;
+  }
+
+  .ai-research-overview-heading,
+  .ai-research-next-step-heading,
+  .ai-research-section-heading {
+    flex-wrap: wrap;
+  }
+
+  .ai-research-question-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .ai-research-reference {
+    grid-template-columns: 1fr;
+    gap: 3px;
+  }
+
+  .ai-research-reference strong {
+    text-align: left;
+  }
+
+  .ai-research-finding-heading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .ai-research-finding-heading > span {
+    text-align: left;
+  }
+
+  .ai-research-raw-evidence-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}

@@ -276,16 +276,28 @@ function ResearchResults({
     ['analysis', 'Feature and market-regime analysis'],
   ]
 
+  const interpretation = evidence.interpretation
+
+  const isStructuredInterpretation =
+    interpretation !== null &&
+    typeof interpretation === 'object' &&
+    !Array.isArray(interpretation)
+
   const hasResults = availableStages.some(
     ([key]) =>
       stages[key] &&
       typeof stages[key] === 'object'
   )
 
-  const formatLabel = (key) =>
-    String(key)
+  const formatLabel = (value) =>
+    String(value || 'not_available')
       .replaceAll('_', ' ')
       .replace(/\b\w/g, (letter) => letter.toUpperCase())
+
+  const statusClass = (value) =>
+    String(value || 'unknown')
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '-')
 
   const resolveEvidenceReference = (path) => {
     if (!path) return undefined
@@ -294,7 +306,10 @@ function ResearchResults({
       .split('.')
       .reduce(
         (current, key) => {
-          if (current === null || current === undefined) {
+          if (
+            current === null ||
+            current === undefined
+          ) {
             return undefined
           }
 
@@ -305,34 +320,37 @@ function ResearchResults({
   }
 
   const renderEvidenceReferences = (references) => {
-    if (!Array.isArray(references) || references.length === 0) {
+    if (
+      !Array.isArray(references) ||
+      references.length === 0
+    ) {
       return null
     }
 
     return (
-      <div className="ai-research-evidence-block">
-        <h6>Supporting evidence</h6>
+      <div className="ai-research-reference-list">
+        <h6>Evidence references</h6>
 
-        <ul>
-          {references.map((path) => {
-            const value = resolveEvidenceReference(path)
+        {references.map((path, index) => {
+          const value = resolveEvidenceReference(path)
 
-            const displayValue =
-              value === undefined
-                ? 'Unavailable'
-                : typeof value === 'object'
-                  ? JSON.stringify(value)
-                  : String(value)
+          const displayValue =
+            value === undefined || value === null
+              ? 'Unavailable'
+              : typeof value === 'object'
+                ? JSON.stringify(value)
+                : String(value)
 
-            return (
-              <li key={path}>
-                <code>{path}</code>
-                {' → '}
-                <strong>{displayValue}</strong>
-              </li>
-            )
-          })}
-        </ul>
+          return (
+            <div
+              className="ai-research-reference"
+              key={`${path}-${index}`}
+            >
+              <span>{path}</span>
+              <strong>{displayValue}</strong>
+            </div>
+          )
+        })}
       </div>
     )
   }
@@ -347,7 +365,9 @@ function ResearchResults({
     }
 
     if (Array.isArray(value)) {
-      if (!value.length) return <span>None recorded</span>
+      if (!value.length) {
+        return <span>None recorded</span>
+      }
 
       return (
         <ul>
@@ -363,7 +383,9 @@ function ResearchResults({
     if (typeof value === 'object') {
       const entries = Object.entries(value)
 
-      if (!entries.length) return <span>None recorded</span>
+      if (!entries.length) {
+        return <span>None recorded</span>
+      }
 
       if (depth >= 3) {
         return (
@@ -378,7 +400,9 @@ function ResearchResults({
           {entries.map(([key, nestedValue]) => (
             <div key={key}>
               <dt>{formatLabel(key)}</dt>
-              <dd>{renderValue(nestedValue, depth + 1)}</dd>
+              <dd>
+                {renderValue(nestedValue, depth + 1)}
+              </dd>
             </div>
           ))}
         </dl>
@@ -388,167 +412,142 @@ function ResearchResults({
     return <span>{String(value)}</span>
   }
 
-  const interpretation = evidence.interpretation
-
-  const isStructuredInterpretation =
-    interpretation !== null &&
-    typeof interpretation === 'object' &&
-    !Array.isArray(interpretation)
-
   const renderStructuredInterpretation = () => {
-    const findings = interpretation.findings || []
-    const limitations = interpretation.limitations || []
-    const validation = interpretation.validation_assessment || {}
+    const findings = Array.isArray(interpretation.findings)
+      ? interpretation.findings
+      : []
+
+    const limitations = Array.isArray(interpretation.limitations)
+      ? interpretation.limitations
+      : []
+
+    const validation =
+      interpretation.validation_assessment || {}
+
     const nextStep = interpretation.next_step || {}
 
+    const action = nextStep.action || 'no_recommendation'
+
     return (
-      <div className="ai-research-interpretation">
-        <div className="ai-research-interpretation-status">
-          <strong>
-            Overall assessment:
-          </strong>
-          {' '}
-          {formatLabel(
-            interpretation.overall_assessment || 'not_assessed'
-          )}
-          {' · '}
-          {formatLabel(interpretation.status || 'unknown')}
-        </div>
+      <div className="ai-research-intelligence">
 
-        <p>
-          {interpretation.executive_summary}
-        </p>
+        {/* Overall assessment */}
+        <section className="ai-research-overview">
+          <div className="ai-research-overview-heading">
+            <div>
+              <span className="ai-research-section-label">
+                RESEARCH ASSESSMENT
+              </span>
 
-        <div className="ai-research-evidence-section">
-          <h5>Research question</h5>
-          <p>{interpretation.research_question || 'Not supplied'}</p>
+              <h5>
+                {formatLabel(
+                  interpretation.overall_assessment
+                )}
+              </h5>
+            </div>
 
-          <h5>Hypothesis</h5>
-          <p>{interpretation.hypothesis || 'Not supplied'}</p>
-        </div>
-
-        <div className="ai-research-evidence-section">
-          <h5>Key findings</h5>
-
-          {findings.length > 0 ? (
-            findings.map((finding, index) => (
-              <div
-                className="ai-research-evidence-block"
-                key={`${finding.title}-${index}`}
+            <div className="ai-research-status-group">
+              <span
+                className={`ai-research-status ai-research-status-${statusClass(
+                  interpretation.status
+                )}`}
               >
-                <strong>{finding.title}</strong>
+                {formatLabel(interpretation.status)}
+              </span>
+            </div>
+          </div>
 
-                <p>
-                  <span className="ai-research-interpretation-status">
-                    {formatLabel(finding.stage)}
-                    {' · '}
-                    {formatLabel(finding.category)}
-                  </span>
-                </p>
-
-                <p>{finding.explanation}</p>
-
-                {renderEvidenceReferences(finding.evidence_refs)}
-              </div>
-            ))
-          ) : (
-            <p>No decision-relevant findings were returned.</p>
-          )}
-        </div>
-
-        <div className="ai-research-evidence-section">
-          <h5>Validation assessment</h5>
-
-          <p>
-            <strong>
-              {formatLabel(validation.status || 'not_available')}
-            </strong>
+          <p className="ai-research-executive-summary">
+            {interpretation.executive_summary ||
+              'No executive summary was supplied.'}
           </p>
 
-          <p>
-            {validation.explanation || 'No validation assessment available.'}
-          </p>
+          <div className="ai-research-question-grid">
+            <div>
+              <span>Research question</span>
+              <p>
+                {interpretation.research_question ||
+                  'Not supplied'}
+              </p>
+            </div>
 
-          {renderEvidenceReferences(validation.evidence_refs)}
-        </div>
+            <div>
+              <span>Hypothesis</span>
+              <p>
+                {interpretation.hypothesis ||
+                  'Not supplied'}
+              </p>
+            </div>
+          </div>
+        </section>
 
-        <div className="ai-research-evidence-section">
-          <h5>Limitations</h5>
+        {/* Recommended next investigation */}
+        <section className="ai-research-next-step">
+          <div className="ai-research-next-step-heading">
+            <div>
+              <span className="ai-research-section-label">
+                NEXT INVESTIGATION
+              </span>
+              <h5>
+                {nextStep.title || 'No recommendation'}
+              </h5>
+            </div>
 
-          {limitations.length > 0 ? (
-            <ul>
-              {limitations.map((limitation, index) => (
-                <li key={`${limitation.category}-${index}`}>
-                  <strong>
-                    {formatLabel(limitation.category)}
-                  </strong>
-                  {': '}
-                  {limitation.description}
-
-                  {renderEvidenceReferences(
-                    limitation.evidence_refs
-                  )}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>No additional limitations were returned.</p>
-          )}
-        </div>
-
-        <div className="ai-research-evidence-section">
-          <h5>Recommended next step</h5>
-
-          <p>
-            <strong>{nextStep.title || 'No recommendation'}</strong>
-          </p>
-
-          <p>
-            <span className="ai-research-interpretation-status">
-              Action: {formatLabel(nextStep.action || 'no_recommendation')}
+            <span
+              className={`ai-research-action ai-research-action-${statusClass(
+                action
+              )}`}
+            >
+              {formatLabel(action)}
             </span>
+          </div>
+
+          <p>
+            {nextStep.rationale ||
+              'No rationale was supplied.'}
           </p>
 
-          <p>{nextStep.rationale || 'No rationale supplied.'}</p>
+          {action === 'follow_up_experiment' && (
+            <div className="ai-research-proposal-details">
+              <div>
+                <span>Research question</span>
+                <p>{nextStep.research_question}</p>
+              </div>
 
-          {nextStep.action === 'follow_up_experiment' && (
-            <>
-              <h6>Research question</h6>
-              <p>{nextStep.research_question}</p>
+              <div>
+                <span>Hypothesis</span>
+                <p>{nextStep.hypothesis}</p>
+              </div>
 
-              <h6>Hypothesis</h6>
-              <p>{nextStep.hypothesis}</p>
-
-              <h6>Single controlled change</h6>
-              <p>{nextStep.single_change}</p>
-            </>
+              <div>
+                <span>Single controlled change</span>
+                <p>{nextStep.single_change}</p>
+              </div>
+            </div>
           )}
 
           {renderEvidenceReferences(nextStep.evidence_refs)}
 
-          {nextStep.action === 'follow_up_experiment' &&
+          {action === 'follow_up_experiment' &&
             canRefreshCampaign && (
-              <div className="ai-research-evidence-block">
-
+              <div className="ai-research-campaign-link">
                 <p>
-                  This recommendation is linked to the existing research
-                  campaign. The campaign workflow uses the persisted
-                  recommendation, invokes the LangGraph follow-up Designer,
-                  and saves the resulting proposal for approval.
+                  This recommendation is linked to the existing
+                  research campaign. The campaign workflow uses
+                  the persisted recommendation and invokes the
+                  follow-up Designer.
                 </p>
 
-                <div className="ai-proposal-actions">
-                  <button
-                    type="button"
-                    className="ai-proposal-refresh"
-                    onClick={onRefreshCampaignWorkflow}
-                    disabled={campaignRefreshBusy}
-                  >
-                    {campaignRefreshBusy
-                      ? 'Checking campaign...'
-                      : 'Check campaign follow-up'}
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  className="ai-proposal-refresh"
+                  onClick={onRefreshCampaignWorkflow}
+                  disabled={campaignRefreshBusy}
+                >
+                  {campaignRefreshBusy
+                    ? 'Checking campaign...'
+                    : 'Check campaign follow-up'}
+                </button>
 
                 {campaignRefreshStatus && (
                   <p
@@ -567,97 +566,252 @@ function ResearchResults({
                     {campaignRefreshError}
                   </p>
                 )}
-
               </div>
             )}
+        </section>
 
-        </div>
+        {/* Findings */}
+        <section className="ai-research-intelligence-section">
+          <div className="ai-research-section-heading">
+            <div>
+              <span className="ai-research-section-label">
+                DETERMINISTIC EVIDENCE
+              </span>
+              <h5>Key findings</h5>
+            </div>
+
+            <span className="ai-research-count">
+              {findings.length} findings
+            </span>
+          </div>
+
+          {findings.length > 0 ? (
+            <div className="ai-research-findings">
+              {findings.map((finding, index) => (
+                <article
+                  className="ai-research-finding"
+                  key={`${finding.title}-${index}`}
+                >
+                  <div className="ai-research-finding-heading">
+                    <h6>{finding.title}</h6>
+
+                    <span>
+                      {formatLabel(finding.stage)}
+                      {' · '}
+                      {formatLabel(finding.category)}
+                    </span>
+                  </div>
+
+                  <p>{finding.explanation}</p>
+
+                  {renderEvidenceReferences(
+                    finding.evidence_refs
+                  )}
+                </article>
+              ))}
+            </div>
+          ) : (
+            <p className="ai-research-empty">
+              No decision-relevant findings were returned.
+            </p>
+          )}
+        </section>
+
+        {/* Validation */}
+        <section className="ai-research-validation">
+          <div className="ai-research-section-heading">
+            <div>
+              <span className="ai-research-section-label">
+                OUT-OF-SAMPLE CHECK
+              </span>
+              <h5>Validation assessment</h5>
+            </div>
+
+            <span
+              className={`ai-research-status ai-research-status-${statusClass(
+                validation.status
+              )}`}
+            >
+              {formatLabel(validation.status)}
+            </span>
+          </div>
+
+          <p>
+            {validation.explanation ||
+              'No validation assessment is available.'}
+          </p>
+
+          {renderEvidenceReferences(
+            validation.evidence_refs
+          )}
+        </section>
+
+        {/* Limitations */}
+        <section className="ai-research-limitations">
+          <div className="ai-research-section-heading">
+            <div>
+              <span className="ai-research-section-label">
+                INTERPRETATION CAVEATS
+              </span>
+              <h5>Limitations</h5>
+            </div>
+
+            <span className="ai-research-count">
+              {limitations.length} recorded
+            </span>
+          </div>
+
+          {limitations.length > 0 ? (
+            <div className="ai-research-limitation-list">
+              {limitations.map((limitation, index) => (
+                <article
+                  className="ai-research-limitation"
+                  key={`${limitation.category}-${index}`}
+                >
+                  <strong>
+                    {formatLabel(limitation.category)}
+                  </strong>
+
+                  <p>{limitation.description}</p>
+
+                  {renderEvidenceReferences(
+                    limitation.evidence_refs
+                  )}
+                </article>
+              ))}
+            </div>
+          ) : (
+            <p className="ai-research-empty">
+              No additional limitations were returned by the
+              interpretation layer. This does not mean the
+              research is free of limitations.
+            </p>
+          )}
+        </section>
       </div>
     )
   }
 
   return (
     <section className="ai-research-results">
-      <h4>Experiment results and interpretation</h4>
+      <div className="ai-research-results-heading">
+        <div>
+          <span className="ai-research-section-label">
+            RESEARCH WORKSPACE
+          </span>
+          <h4>Experiment results</h4>
+        </div>
 
-      {evidence.experiment_id && (
-        <p>
-          Experiment ID: <code>{evidence.experiment_id}</code>
-        </p>
-      )}
+        {evidence.experiment_id && (
+          <span className="ai-research-run-id">
+            Run <code>{evidence.experiment_id}</code>
+          </span>
+        )}
+      </div>
 
       {evidence.commit_sha && (
-        <p>
-          Commit: <code>{evidence.commit_sha}</code>
+        <p className="ai-research-commit">
+          Code revision: <code>{evidence.commit_sha}</code>
         </p>
       )}
 
       {isStructuredInterpretation ? (
-        <>
-          <h5>AI research interpretation</h5>
-          {renderStructuredInterpretation()}
-        </>
-      ) : typeof interpretation === 'string' && interpretation.trim() ? (
+        renderStructuredInterpretation()
+      ) : typeof interpretation === 'string' &&
+        interpretation.trim() ? (
         <div className="ai-research-interpretation">
           <h5>AI interpretation</h5>
           <MarkdownMessage content={interpretation} />
         </div>
       ) : (
-        <p role="status">
-          AI interpretation is unavailable. The recorded
-          deterministic metrics remain available below.
-        </p>
+        <div
+          className="ai-research-fallback"
+          role="status"
+        >
+          <strong>Structured interpretation unavailable</strong>
+          <p>
+            The deterministic research evidence is still available
+            below. No AI-generated conclusion is being displayed.
+          </p>
+        </div>
       )}
 
-      {availableStages.map(([key, label]) => {
-        const stage = stages[key]
+      <div className="ai-research-raw-evidence">
+        <div className="ai-research-raw-evidence-heading">
+          <div>
+            <span className="ai-research-section-label">
+              AUDITABLE RESULTS
+            </span>
+            <h5>Detailed stage evidence</h5>
+          </div>
 
-        return (
-          <details
-            key={key}
-            className="ai-research-stage"
-          >
-            <summary>{label}</summary>
+          <span>
+            Development · Validation · Final holdout
+          </span>
+        </div>
 
-            {stage ? (
-              <>
-                {sections.map(([section, title]) => {
-                  const value = stage[section]
+        {availableStages.map(([key, label]) => {
+          const stage = stages[key]
 
-                  if (
-                    value === undefined ||
-                    value === null
-                  ) {
-                    return null
-                  }
+          return (
+            <details
+              key={key}
+              className={`ai-research-stage ai-research-stage-${key}`}
+            >
+              <summary>
+                <span>{label}</span>
+                <small>
+                  {stage
+                    ? 'Evidence available'
+                    : 'Evidence not supplied'}
+                </small>
+              </summary>
 
-                  return (
-                    <details key={section}>
-                      <summary>{title}</summary>
-                      {renderValue(value)}
-                    </details>
-                  )
-                })}
+              {stage ? (
+                <>
+                  {sections.map(([section, title]) => {
+                    const value = stage[section]
 
-                {stage.warnings?.length > 0 && (
-                  <div>
-                    <h6>Warnings</h6>
-                    {renderValue(stage.warnings)}
-                  </div>
-                )}
-              </>
-            ) : (
-              <p>
-                Evidence for this stage was not supplied.
-              </p>
-            )}
-          </details>
-        )
-      })}
+                    if (
+                      value === undefined ||
+                      value === null
+                    ) {
+                      return null
+                    }
 
-      {!hasResults && (
-        <p>No structured stage evidence was supplied.</p>
-      )}
+                    return (
+                      <details
+                        key={section}
+                        className="ai-research-stage-section"
+                      >
+                        <summary>{title}</summary>
+                        {renderValue(value)}
+                      </details>
+                    )
+                  })}
+
+                  {stage.warnings?.length > 0 && (
+                    <div className="ai-research-stage-warnings">
+                      <h6>Warnings</h6>
+                      {renderValue(stage.warnings)}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <p className="ai-research-empty">
+                  Evidence for this stage was not supplied.
+                </p>
+              )}
+            </details>
+          )
+        })}
+
+        {!hasResults && (
+          <p className="ai-research-empty">
+            No structured stage evidence was supplied.
+          </p>
+        )}
+      </div>
     </section>
   )
 }
