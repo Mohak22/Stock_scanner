@@ -1657,6 +1657,7 @@ def _process_campaign_after_completion(
         gate = decide_campaign_next_step(
             campaign,
             recommendation=recommendation,
+            evidence_summary=evidence_summary,
             proposed_status=None,
             completed_experiments=completed,
         )
@@ -1703,10 +1704,10 @@ def _process_campaign_after_completion(
         decision = decide_campaign_next_step(
             campaign,
             recommendation=recommendation,
+            evidence_summary=evidence_summary,
             proposed_status=designer_result["status"],
             completed_experiments=completed,
         )
-
         action = decision["action"]
 
         if action == "stop":

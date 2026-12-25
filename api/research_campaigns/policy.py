@@ -6,11 +6,16 @@ Created on Thu Dec 24 12:04:31 2026
 """
 
 
+
 from __future__ import annotations
 
 """Deterministic campaign progression and scientific recommendation policy."""
 
 from typing import Any
+
+from api.research_campaigns.evidence import (
+    validate_recommendation_evidence_refs,
+)
 
 
 TERMINAL_STATUSES = {
@@ -40,6 +45,7 @@ def decide_campaign_next_step(
     campaign: dict[str, Any],
     *,
     recommendation: dict[str, Any] | None,
+    evidence_summary: dict[str, Any] | None = None,
     proposed_status: str | None = None,
     completed_experiments: int | None = None,
 ) -> dict[str, Any]:
@@ -49,8 +55,8 @@ def decide_campaign_next_step(
     Call once before Designer invocation with proposed_status=None.
     Call again after Designer returns with its actual proposed_status.
 
-    Only a validated follow_up_experiment recommendation can proceed.
-    This function never approves, queues, or executes an experiment.
+    Only a recommendation supported by resolvable development and
+    validation evidence can proceed to the Designer.
     """
 
     if campaign.get("status") in TERMINAL_STATUSES:
@@ -133,34 +139,14 @@ def decide_campaign_next_step(
             + ", ".join(missing)
         )
 
-    evidence_refs = recommendation.get("evidence_refs")
-
-    if not isinstance(evidence_refs, list) or not evidence_refs:
-        return _pause(
-            "The follow-up recommendation has no supporting evidence."
+    try:
+        validate_recommendation_evidence_refs(
+            evidence_summary,
+            recommendation.get("evidence_refs"),
         )
-
-    allowed_prefixes = (
-        "stages.development.",
-        "stages.validation.",
-    )
-
-    if any(
-        not isinstance(path, str)
-        or not path.startswith(allowed_prefixes)
-        for path in evidence_refs
-    ):
+    except ValueError as exc:
         return _pause(
-            "The follow-up recommendation contains prohibited evidence "
-            "references. Only development and validation evidence is allowed."
-        )
-
-    if not any(
-        path.startswith("stages.validation.")
-        for path in evidence_refs
-    ):
-        return _pause(
-            "A follow-up requires at least one validation evidence reference."
+            f"Evidence quality gate failed: {exc}"
         )
 
     # First call: scientific approval to invoke the Designer.
@@ -169,8 +155,9 @@ def decide_campaign_next_step(
             "action": "design_follow_up",
             "campaign_status": "analysing",
             "reason": (
-                "The structured interpretation supports one controlled "
-                "follow-up experiment."
+                "The structured recommendation and its development/"
+                "validation evidence references passed deterministic "
+                "quality checks."
             ),
         }
 
@@ -196,9 +183,9 @@ def decide_campaign_next_step(
             "action": "auto_queue",
             "campaign_status": "running",
             "reason": (
-                "The scientific recommendation and deterministic proposal "
-                "validation both passed. Auto mode may queue this experiment "
-                "within the campaign limit."
+                "The scientific recommendation, evidence references and "
+                "deterministic proposal validation all passed. Auto mode "
+                "may queue this experiment within the campaign limit."
             ),
         }
 
@@ -207,8 +194,9 @@ def decide_campaign_next_step(
             "action": "awaiting_human_approval",
             "campaign_status": "proposing_next",
             "reason": (
-                "The scientific recommendation and deterministic proposal "
-                "validation both passed. Human approval is required."
+                "The scientific recommendation, evidence references and "
+                "deterministic proposal validation all passed. Human "
+                "approval is required."
             ),
         }
 

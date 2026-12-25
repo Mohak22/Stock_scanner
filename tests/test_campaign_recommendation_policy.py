@@ -6,6 +6,7 @@ Created on Thu Dec 24 12:05:57 2026
 """
 
 
+
 import pytest
 
 from api.research_campaigns.policy import decide_campaign_next_step
@@ -17,6 +18,27 @@ def make_campaign(mode="semi_auto"):
         "mode": mode,
         "completed_experiments": 1,
         "max_experiments": 3,
+    }
+
+
+def make_evidence_summary():
+    return {
+        "stages": {
+            "development": {
+                "performance": {
+                    "T+5": {
+                        "average_return": 1.2,
+                    },
+                },
+            },
+            "validation": {
+                "performance": {
+                    "T+5": {
+                        "average_return": 0.8,
+                    },
+                },
+            },
+        },
     }
 
 
@@ -39,6 +61,7 @@ def test_follow_up_recommendation_authorises_design_only():
     result = decide_campaign_next_step(
         make_campaign(),
         recommendation=make_recommendation(),
+        evidence_summary=make_evidence_summary(),
         proposed_status=None,
     )
 
@@ -68,6 +91,7 @@ def test_non_follow_up_recommendations_block_designer(
     result = decide_campaign_next_step(
         make_campaign(),
         recommendation=recommendation,
+        evidence_summary=make_evidence_summary(),
         proposed_status=None,
     )
 
@@ -96,10 +120,12 @@ def test_final_holdout_reference_blocks_follow_up():
     result = decide_campaign_next_step(
         make_campaign(),
         recommendation=recommendation,
+        evidence_summary=make_evidence_summary(),
         proposed_status=None,
     )
 
     assert result["action"] == "pause"
+    assert "development and validation" in result["reason"]
 
 
 def test_validation_reference_is_required():
@@ -111,10 +137,12 @@ def test_validation_reference_is_required():
     result = decide_campaign_next_step(
         make_campaign(),
         recommendation=recommendation,
+        evidence_summary=make_evidence_summary(),
         proposed_status=None,
     )
 
     assert result["action"] == "pause"
+    assert "validation evidence" in result["reason"]
 
 
 def test_follow_up_requires_all_recommendation_fields():
@@ -124,6 +152,7 @@ def test_follow_up_requires_all_recommendation_fields():
     result = decide_campaign_next_step(
         make_campaign(),
         recommendation=recommendation,
+        evidence_summary=make_evidence_summary(),
         proposed_status=None,
     )
 
@@ -134,6 +163,7 @@ def test_semi_auto_requires_human_approval_after_valid_design():
     result = decide_campaign_next_step(
         make_campaign("semi_auto"),
         recommendation=make_recommendation(),
+        evidence_summary=make_evidence_summary(),
         proposed_status="proposal_validated",
     )
 
@@ -145,6 +175,7 @@ def test_auto_mode_can_queue_only_after_valid_design():
     result = decide_campaign_next_step(
         make_campaign("auto"),
         recommendation=make_recommendation(),
+        evidence_summary=make_evidence_summary(),
         proposed_status="proposal_validated",
     )
 
@@ -159,6 +190,7 @@ def test_campaign_limit_still_overrides_recommendation():
     result = decide_campaign_next_step(
         campaign,
         recommendation=make_recommendation(),
+        evidence_summary=make_evidence_summary(),
         proposed_status=None,
     )
 

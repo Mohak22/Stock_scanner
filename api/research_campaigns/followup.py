@@ -14,6 +14,7 @@ from typing import Any
 from api.research.models import ResearchRequest
 from api.research_campaigns.evidence import (
     development_validation_evidence,
+    validate_recommendation_evidence_refs,
 )
 from api.research_workflow.graph import run_follow_up_research_design
 
@@ -26,7 +27,10 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _validate_recommendation(recommendation: dict) -> None:
+def _validate_recommendation(
+    recommendation: dict,
+    evidence_summary: dict | None,
+) -> None:
     if not isinstance(recommendation, dict):
         raise CampaignFollowUpError(
             "A structured interpretation recommendation is required."
@@ -49,35 +53,15 @@ def _validate_recommendation(recommendation: dict) -> None:
                 f"The recommendation is missing {field}."
             )
 
-    evidence_refs = recommendation.get("evidence_refs")
-
-    if not isinstance(evidence_refs, list) or not evidence_refs:
-        raise CampaignFollowUpError(
-            "The recommendation has no supporting evidence references."
+    try:
+        validate_recommendation_evidence_refs(
+            evidence_summary,
+            recommendation.get("evidence_refs"),
         )
-
-    allowed_prefixes = (
-        "stages.development.",
-        "stages.validation.",
-    )
-
-    if any(
-        not isinstance(path, str)
-        or not path.startswith(allowed_prefixes)
-        for path in evidence_refs
-    ):
+    except ValueError as exc:
         raise CampaignFollowUpError(
-            "Follow-up design may use development and validation "
-            "references only."
-        )
-
-    if not any(
-        path.startswith("stages.validation.")
-        for path in evidence_refs
-    ):
-        raise CampaignFollowUpError(
-            "Follow-up design requires validation evidence."
-        )
+            f"Follow-up evidence validation failed: {exc}"
+        ) from exc
 
 
 def build_followup_design(
@@ -95,7 +79,10 @@ def build_followup_design(
     subject to deterministic validation and campaign integrity checks.
     """
 
-    _validate_recommendation(recommendation)
+    _validate_recommendation(
+        recommendation,
+        previous_ledger.get("evidence_summary"),
+    )
 
     if previous_ledger.get("status") != "completed":
         raise CampaignFollowUpError(
