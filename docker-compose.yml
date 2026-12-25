@@ -1,17 +1,20 @@
-
 services:
   backend:
+    image: stock-scanner-backend:v1.1.1
     build:
       context: .
       dockerfile: Dockerfile
     container_name: stock-scanner-backend
     env_file:
       - .env
+    environment:
+      DEMO_MODE: "true"
     ports:
       - "8001:8000"
     restart: unless-stopped
 
   frontend:
+    image: stock-scanner-frontend:v1.1.1
     build:
       context: ./frontend
       dockerfile: Dockerfile

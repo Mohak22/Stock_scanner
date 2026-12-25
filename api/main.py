@@ -177,7 +177,7 @@ async def enforce_demo_safety(request: Request, call_next):
 def root() -> dict[str, str]:
     return {
         "name": "Stock Scanner Research Cockpit API",
-        "version": "0.1.0",
+        "version": "1.1.1",
         "mode": "demo" if DEMO_MODE else "development",
     }
 
