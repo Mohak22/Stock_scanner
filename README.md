@@ -435,6 +435,26 @@ The test suite includes coverage for areas such as:
 
 A passing test suite verifies the behaviours exercised by those tests; it does not establish data completeness or strategy profitability.
 
+## Release status
+
+**Current release: v1.1.0**
+
+This release strengthens the research campaign lifecycle and its scientific safeguards.
+
+Key improvements:
+- Research cancellation and interrupted-run recovery.
+- Campaign lifecycle and progression safeguards.
+- Evidence-reference validation.
+- Deterministic research recommendations.
+- Development and validation evidence isolation from final holdout data.
+- Semi-automatic and automatic campaign progression.
+- Atomic follow-up queueing and recovery safeguards.
+- Expanded automated lifecycle and integration test coverage.
+
+**Validation:** The project maintainer reports 210 passing automated tests.
+
+**Scope:** The reproducible end-to-end research case study is deferred to the next release. No profitability or strategy-performance claim is made by this release.
+
 ## API and application entry points
 
 When the backend is running, use the FastAPI interactive documentation at **http://localhost:8000/docs** to inspect the routes registered for the selected application mode.

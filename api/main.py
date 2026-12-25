@@ -61,7 +61,7 @@ if not DEMO_MODE:
 
 app = FastAPI(
     title="Stock Scanner Research Cockpit API",
-    version="0.1.0",
+    version="1.1.0",
     description=(
         "Research API backed by the STOCK_SCANNER_DATA GitHub repository. "
         + (
