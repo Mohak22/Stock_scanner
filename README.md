@@ -659,13 +659,15 @@ Relevant modules include:
 
 ### Existing stock-selection workflows
 
-<code>orchestrator_main.py</code> runs the existing Strategy 1 and Strategy 2 workflows, then passes their outputs to the recommendation-output selector and reporting flow.
+`orchestrator_main.py` runs Strategy 1, Strategy 2 and PIC_5, then passes their results to the recommendation selector and reporting flow.
 
 - **Strategy 1** uses market, sector and stock analysis/filtering with RSI and EMA indicators.
-- **Strategy 2** is an accumulation-oriented workflow that uses historical processed bhavcopy data and NSE MTO/delivery information, calculates technical/volume/delivery features and ranks recommendations.
-- The current <code>selector/select_best_strategy.py</code> implementation writes the recommendation set from the first strategy result supplied to it. Despite its name, it should not be described as a validated statistical optimiser that independently establishes which strategy is best.
+- **Strategy 2** is an accumulation-oriented workflow that uses historical processed Bhavcopy data and NSE MTO/delivery information, calculates technical/volume/delivery features and ranks recommendations.
+- **PIC_5 — Return >5% + RSI(9) 30–40** is the Research Cockpit-aligned forward-testing strategy. It applies `RETURN_1 > 5` and an inclusive `30 <= RSI_9 <= 40` filter to the current Nifty 500 constituent snapshot. It uses the shared Research Engine for feature calculation and condition evaluation. Its signal close comes from NSE daily Bhavcopy; a same-recommendation-date Yahoo Finance one-minute close is fetched separately as an optional entry-price snapshot. [See the PIC_5 strategy README](strategies/pic_5_rsi_30_40/README.md) for its data conventions, outputs, integration and limitations.
 
-These workflows are separate from the configurable Research Cockpit evaluator and should not be treated as evidence that the Research Cockpit's hypotheses have been proven profitable.
+Strategy 1 and Strategy 2 continue to run and retain their individual outputs. The current `selector/select_best_strategy.py` explicitly selects the result named `PIC_5 - RSI_30_40` for the final recommendation file. This is a configured workflow choice, not a statistical optimiser or evidence that PIC_5 is more profitable than the other strategies.
+
+PIC_5 is a daily forward-testing signal workflow, not the Research Cockpit's chronological experiment evaluator. Its use of a current Nifty 500 snapshot does not reconstruct historical index membership and can introduce survivorship or membership bias when older data is examined. The signal rule itself does not prove a trading edge.
 
 ### Recommendation analysis and reporting
 
