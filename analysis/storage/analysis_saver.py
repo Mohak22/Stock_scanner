@@ -5,14 +5,20 @@ Created on Sun Jun 14 14:31:30 2026
 @author: mohak
 """
 
+# -*- coding: utf-8 -*-
+
 from datetime import date
+
 import pandas as pd
 
-from config.paths import DATA_REPOSITORY
+from config.paths import (
+    DATA_REPOSITORY,
+)
+
 
 def save_analysis(
     analysis_df: pd.DataFrame,
-    strategy_name: str
+    strategy_name: str,
 ) -> None:
 
     output_folder = (
@@ -23,7 +29,7 @@ def save_analysis(
 
     output_folder.mkdir(
         parents=True,
-        exist_ok=True
+        exist_ok=True,
     )
 
     output_file = (
@@ -37,19 +43,23 @@ def save_analysis(
         "sector_price",
         "ema_50",
         "rsi_9",
-        "previous_rsi_14"
+        "previous_rsi_14",
+        "entry_price_timestamp",
+        "entry_price_retrieved_at",
+        "entry_price_source",
+        "rsi_signal_date",
     ]
 
-    analysis_df = analysis_df.drop(
+    output_df = analysis_df.drop(
         columns=columns_to_remove,
-        errors="ignore"
+        errors="ignore",
     )
 
-    analysis_df.to_excel(
+    output_df.to_excel(
         output_file,
-        index=False
+        index=False,
     )
 
     print(
-        f"Saved: {output_file}"
+        f"\nAnalysis saved: {output_file}"
     )

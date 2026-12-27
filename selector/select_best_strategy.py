@@ -5,41 +5,80 @@ Created on Sun May 31 14:17:58 2026
 @author: mohak
 """
 
-from datetime import datetime
+# -*- coding: utf-8 -*-
 
-from reports.excel_report_generator import (
-    save_output
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from config.paths import (
+    FINAL_RECOMMENDATIONS_FOLDER,
 )
+
+
+PIC_5_STRATEGY_NAME = "PIC_5 - RSI_30_40"
+
+IST = ZoneInfo("Asia/Kolkata")
 
 
 def select_best_strategy(
     strategy_results: list,
-    save_output_flag: bool
+    save_output_flag: bool,
 ) -> dict:
 
-    final_result = strategy_results[0]
+    # ----------------------------------------------------------
+    # FIND PIC_5 EXPLICITLY
+    # ----------------------------------------------------------
+
+    pic_5_results = [
+        result
+        for result in strategy_results
+        if result.get("strategy_name")
+        == PIC_5_STRATEGY_NAME
+    ]
+
+    if len(pic_5_results) != 1:
+
+        raise ValueError(
+            f"Expected exactly one "
+            f"{PIC_5_STRATEGY_NAME!r} result. "
+            f"Found {len(pic_5_results)}."
+        )
+
+    final_result = pic_5_results[0]
 
     recommendations = (
         final_result["recommendations"]
     )
 
-    current_date = datetime.now().strftime(
-        "%Y-%m-%d"
-    )
+    # ----------------------------------------------------------
+    # SAVE FINAL RECOMMENDATIONS
+    # ----------------------------------------------------------
 
-    save_output(
+    if save_output_flag:
 
-        dataframe=recommendations,
+        current_date = datetime.now(
+            IST
+        ).strftime("%Y-%m-%d")
 
-        folder_name=(
-            "final_recommendations"
-        ),
+        FINAL_RECOMMENDATIONS_FOLDER.mkdir(
+            parents=True,
+            exist_ok=True,
+        )
 
-        file_name=(
-            f"final_recommendations_{current_date}.csv"
-        ),
+        output_path = (
+            FINAL_RECOMMENDATIONS_FOLDER
+            / f"final_recommendations_{current_date}.csv"
+        )
 
-        save_output=save_output_flag
-    )
+        # Write even an empty dataframe. This prevents an older
+        # same-day recommendation file from becoming stale output.
+        recommendations.to_csv(
+            output_path,
+            index=False,
+        )
+
+        print(
+            f"\nPIC_5 final recommendations saved: {output_path}"
+        )
 
     return final_result

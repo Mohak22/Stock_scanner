@@ -1153,6 +1153,21 @@ has the highest historical average return.
 Avoid strong conclusions where observations are sparse.
 
 ============================================================
+OUTPUT LENGTH DISCIPLINE
+============================================================
+
+- Keep the executive summary concise and decision-relevant.
+- Return no more than 4 findings.
+- Keep each finding explanation to 2–3 sentences.
+- Include only material limitations.
+- Avoid repeating the same conclusion across multiple findings.
+- Keep validation assessment focused on the comparison
+  between development and validation.
+- Do not omit important statistical caveats to save tokens.
+- Return one complete JSON object with all required fields.
+- Never intentionally shorten or leave the JSON incomplete.
+
+============================================================
 ASSESSMENT RULES
 ============================================================
 
@@ -1240,7 +1255,7 @@ Research evidence:
         contents=prompt,
         config=types.GenerateContentConfig(
             temperature=0.1,
-            max_output_tokens=1800,
+            max_output_tokens=4096,
             response_mime_type="application/json",
             response_schema=ResearchInterpretation,
         ),

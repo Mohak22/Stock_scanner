@@ -225,7 +225,7 @@ def test_interpret_evidence_returns_structured_grounded_output(
     config = captured["config"].kwargs
 
     assert config["temperature"] == 0.1
-    assert config["max_output_tokens"] == 1800
+    assert config["max_output_tokens"] == 4096
     assert config["response_mime_type"] == "application/json"
     assert config["response_schema"] is ResearchInterpretation
 
@@ -328,3 +328,52 @@ def test_interpretation_does_not_recommend_followup_without_validation(
         interpretation["validation_assessment"]["status"]
         == "not_available"
     )
+    
+
+def test_interpretation_rejects_truncated_gemini_json(
+    monkeypatch,
+):
+    import google
+
+    class FakeGenerateContentConfig:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            return SimpleNamespace(
+                text='{"schema_version": "1.0", "status": "complete"',
+                parsed=None,
+                usage_metadata=SimpleNamespace(
+                    prompt_token_count=100,
+                    candidates_token_count=20,
+                    total_token_count=120,
+                ),
+            )
+
+    class FakeClient:
+        def __init__(self, api_key):
+            self.models = FakeModels()
+
+    fake_types = ModuleType("google.genai.types")
+    fake_types.GenerateContentConfig = FakeGenerateContentConfig
+
+    fake_genai = ModuleType("google.genai")
+    fake_genai.Client = FakeClient
+    fake_genai.types = fake_types
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setitem(sys.modules, "google.genai", fake_genai)
+    monkeypatch.setitem(sys.modules, "google.genai.types", fake_types)
+    monkeypatch.setattr(
+        google,
+        "genai",
+        fake_genai,
+        raising=False,
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="invalid structured interpretation",
+    ):
+        _interpret_evidence(make_evidence())

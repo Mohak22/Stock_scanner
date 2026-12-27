@@ -8,20 +8,60 @@ Created on Sun Jun 14 14:28:08 2026
 import pandas as pd
 
 
+def _safe_mean(
+    dataframe: pd.DataFrame,
+    column: str,
+):
+    if (
+        dataframe is None
+        or dataframe.empty
+        or column not in dataframe.columns
+    ):
+        return None
+
+    values = pd.to_numeric(
+        dataframe[column],
+        errors="coerce",
+    ).dropna()
+
+    if values.empty:
+        return None
+
+    return round(
+        float(values.mean()),
+        2,
+    )
+
+
+def _safe_win_rate(
+    dataframe: pd.DataFrame,
+    column: str,
+):
+    if (
+        dataframe is None
+        or dataframe.empty
+        or column not in dataframe.columns
+    ):
+        return None
+
+    values = pd.to_numeric(
+        dataframe[column],
+        errors="coerce",
+    ).dropna()
+
+    if values.empty:
+        return None
+
+    return round(
+        float((values > 0).mean() * 100),
+        2,
+    )
+
+
 def create_summary(
     analysis_df: pd.DataFrame,
-    strategy_name: str
+    strategy_name: str,
 ) -> pd.DataFrame:
-
-    # ==========================================
-    # EMPTY ANALYSIS
-    #
-    # A strategy may legitimately have no
-    # recommendations for the target date.
-    #
-    # Still include it in the summary with
-    # total_picks = 0 and empty metrics.
-    # ==========================================
 
     if (
         analysis_df is None
@@ -30,196 +70,133 @@ def create_summary(
 
         return pd.DataFrame(
             {
-                "strategy_name": [
-                    strategy_name
-                ],
+                "strategy_name": [strategy_name],
+                "total_picks": [0],
 
-                "total_picks": [
-                    0
-                ],
+                "avg_btst_return_pct": [None],
+                "btst_win_rate_pct": [None],
+                "avg_btst_outperformance_pct": [None],
 
-                "avg_btst_return_pct": [
-                    None
-                ],
+                "avg_7d_return_pct": [None],
+                "return_7d_win_rate_pct": [None],
+                "avg_7d_outperformance_pct": [None],
 
-                "btst_win_rate_pct": [
-                    None
-                ],
+                "avg_managed_net_return_pct": [None],
+                "managed_exit_win_rate_pct": [None],
+                "managed_exit_count": [0],
 
-                "avg_btst_outperformance_pct": [
-                    None
-                ],
-
-                "avg_7d_return_pct": [
-                    None
-                ],
-
-                "return_7d_win_rate_pct": [
-                    None
-                ],
-
-                "avg_7d_outperformance_pct": [
-                    None
-                ],
-
-                "avg_14d_return_pct": [
-                    None
-                ],
-
-                "return_14d_win_rate_pct": [
-                    None
-                ],
-
-                "avg_14d_outperformance_pct": [
-                    None
-                ],
-
-                "avg_highest_return_pct": [
-                    None
-                ],
-
-                "avg_lowest_return_pct": [
-                    None
-                ]
+                "avg_highest_return_pct": [None],
+                "avg_lowest_return_pct": [None],
             }
         )
 
-    # ==========================================
-    # NORMAL ANALYSIS
-    # ==========================================
+    managed_exit_count = 0
+
+    if "managed_exit_price" in analysis_df.columns:
+
+        managed_exit_count = int(
+            pd.to_numeric(
+                analysis_df["managed_exit_price"],
+                errors="coerce",
+            ).notna().sum()
+        )
 
     return pd.DataFrame(
         {
-            "strategy_name": [
-                strategy_name
-            ],
+            "strategy_name": [strategy_name],
 
             "total_picks": [
                 len(analysis_df)
             ],
 
-            # =====================================
+            # --------------------------------------------------
             # BTST
-            # =====================================
+            # --------------------------------------------------
 
             "avg_btst_return_pct": [
-                round(
-                    analysis_df[
-                        "btst_return_pct"
-                    ].mean(),
-                    2
+                _safe_mean(
+                    analysis_df,
+                    "btst_return_pct",
                 )
             ],
 
             "btst_win_rate_pct": [
-                round(
-                    (
-                        analysis_df[
-                            "btst_return_pct"
-                        ] > 0
-                    ).mean()
-                    * 100,
-                    2
+                _safe_win_rate(
+                    analysis_df,
+                    "btst_return_pct",
                 )
             ],
 
             "avg_btst_outperformance_pct": [
-                round(
-                    analysis_df[
-                        "btst_outperformance_pct"
-                    ].mean(),
-                    2
+                _safe_mean(
+                    analysis_df,
+                    "btst_outperformance_pct",
                 )
             ],
 
-            # =====================================
-            # 7 DAY
-            # =====================================
+            # --------------------------------------------------
+            # SEVEN CALENDAR DAYS
+            # --------------------------------------------------
 
             "avg_7d_return_pct": [
-                round(
-                    analysis_df[
-                        "return_7d_pct"
-                    ].mean(),
-                    2
+                _safe_mean(
+                    analysis_df,
+                    "return_7d_pct",
                 )
             ],
 
             "return_7d_win_rate_pct": [
-                round(
-                    (
-                        analysis_df[
-                            "return_7d_pct"
-                        ] > 0
-                    ).mean()
-                    * 100,
-                    2
+                _safe_win_rate(
+                    analysis_df,
+                    "return_7d_pct",
                 )
             ],
 
             "avg_7d_outperformance_pct": [
-                round(
-                    analysis_df[
-                        "outperformance_7d_pct"
-                    ].mean(),
-                    2
+                _safe_mean(
+                    analysis_df,
+                    "outperformance_7d_pct",
                 )
             ],
 
-            # =====================================
-            # 14 DAY
-            # =====================================
+            # --------------------------------------------------
+            # MANAGED EXIT
+            # --------------------------------------------------
 
-            "avg_14d_return_pct": [
-                round(
-                    analysis_df[
-                        "return_14d_pct"
-                    ].mean(),
-                    2
+            "avg_managed_net_return_pct": [
+                _safe_mean(
+                    analysis_df,
+                    "managed_net_return_pct",
                 )
             ],
 
-            "return_14d_win_rate_pct": [
-                round(
-                    (
-                        analysis_df[
-                            "return_14d_pct"
-                        ] > 0
-                    ).mean()
-                    * 100,
-                    2
+            "managed_exit_win_rate_pct": [
+                _safe_win_rate(
+                    analysis_df,
+                    "managed_net_return_pct",
                 )
             ],
 
-            "avg_14d_outperformance_pct": [
-                round(
-                    analysis_df[
-                        "outperformance_14d_pct"
-                    ].mean(),
-                    2
-                )
+            "managed_exit_count": [
+                managed_exit_count
             ],
 
-            # =====================================
-            # EXTREMES
-            # =====================================
+            # --------------------------------------------------
+            # PRICE EXTREMES OVER SEVEN CALENDAR DAYS
+            # --------------------------------------------------
 
             "avg_highest_return_pct": [
-                round(
-                    analysis_df[
-                        "highest_return_pct"
-                    ].mean(),
-                    2
+                _safe_mean(
+                    analysis_df,
+                    "highest_return_pct",
                 )
             ],
 
             "avg_lowest_return_pct": [
-                round(
-                    analysis_df[
-                        "lowest_return_pct"
-                    ].mean(),
-                    2
+                _safe_mean(
+                    analysis_df,
+                    "lowest_return_pct",
                 )
-            ]
+            ],
         }
     )
