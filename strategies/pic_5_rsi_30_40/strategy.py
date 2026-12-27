@@ -1,3 +1,4 @@
+from __future__ import annotations
 # -*- coding: utf-8 -*-
 """
 Created on Sun Dec 27 16:11:32 2026
@@ -25,7 +26,6 @@ The existing Strategy 2 data loader and RSI calculation are reused.
 Strategy 2's signal-generation or ranking logic is not modified.
 """
 
-from __future__ import annotations
 
 import math
 from datetime import date, datetime
