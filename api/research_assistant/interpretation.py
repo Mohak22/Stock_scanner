@@ -173,6 +173,27 @@ class ResearchInterpretation(BaseModel):
 
     next_step: NextStepRecommendation
 
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_insufficient_evidence_assessment(cls, data):
+        """
+        Enforce the interpretation schema deterministically.
+
+        If the LLM identifies insufficient evidence, the overall
+        assessment must be not_assessed, regardless of what the
+        LLM supplies in that field.
+        """
+
+        if not isinstance(data, dict):
+            return data
+
+        if data.get("status") == "insufficient_evidence":
+            data = dict(data)
+            data["overall_assessment"] = "not_assessed"
+
+        return data
+
     @model_validator(mode="after")
     def validate_interpretation(self):
         if (
@@ -195,28 +216,34 @@ class ResearchInterpretation(BaseModel):
 
         return self
 
+
 def collect_evidence_reference_paths(
     evidence: dict,
     *,
-    maximum: int = 600,
+    maximum: int | None = None,
 ) -> list[str]:
     """
     Collect paths to scalar values in the supplied evidence.
 
-    These paths form the allowlist the LLM may reference in its output.
-    Raw signal rows are not added here because _compact_evidence()
-    already excludes them.
+    By default, include every scalar path. The compact evidence
+    has already been bounded by _compact_evidence(), so an
+    arbitrary 600-path limit can incorrectly exclude valid metrics.
+
+    An explicit maximum is still supported when required.
     """
 
     paths: list[str] = []
 
+    def at_limit() -> bool:
+        return maximum is not None and len(paths) >= maximum
+
     def walk(value, prefix: str = "") -> None:
-        if len(paths) >= maximum:
+        if at_limit():
             return
 
         if isinstance(value, dict):
             for key, child in value.items():
-                if len(paths) >= maximum:
+                if at_limit():
                     break
 
                 key_text = str(key)
@@ -229,7 +256,7 @@ def collect_evidence_reference_paths(
 
         elif isinstance(value, list):
             for index, child in enumerate(value):
-                if len(paths) >= maximum:
+                if at_limit():
                     break
 
                 walk(child, f"{prefix}.{index}")
@@ -248,11 +275,14 @@ def validate_interpretation_references(
 ) -> None:
     """
     Reject evidence references that do not resolve to supplied scalar
-    values. Follow-up recommendations may reference development and
-    validation only, never final holdout.
+    values.
 
-    Check governance restrictions before reference existence so that
-    prohibited stage references produce the correct error.
+    Stage-local references in findings are accepted only when they
+    resolve to an actual scalar under the finding's declared stage.
+    They are converted to fully-qualified canonical paths.
+
+    Follow-up recommendations may reference development and validation
+    only, never final holdout.
     """
 
     valid_paths = set(
@@ -271,7 +301,34 @@ def validate_interpretation_references(
                     f"{path!r}."
                 )
 
+    # --------------------------------------------------
+    # FINDINGS
+    # --------------------------------------------------
+
     for finding in interpretation.findings:
+
+        if finding.stage != "cross_stage":
+            stage_prefix = f"stages.{finding.stage}."
+            canonical_refs = []
+
+            for path in finding.evidence_refs:
+
+                # Already fully qualified.
+                if path in valid_paths:
+                    canonical_refs.append(path)
+                    continue
+
+                # Try resolving a stage-relative reference.
+                candidate = f"{stage_prefix}{path}"
+
+                if candidate in valid_paths:
+                    canonical_refs.append(candidate)
+                else:
+                    canonical_refs.append(path)
+
+            # Persist canonical references in the interpretation.
+            finding.evidence_refs = canonical_refs
+
         validate_paths(
             finding.evidence_refs,
             label="Finding",
@@ -289,6 +346,10 @@ def validate_interpretation_references(
                     "its evidence references."
                 )
 
+    # --------------------------------------------------
+    # VALIDATION ASSESSMENT
+    # --------------------------------------------------
+
     validate_paths(
         interpretation.validation_assessment.evidence_refs,
         label="Validation assessment",
@@ -302,17 +363,24 @@ def validate_interpretation_references(
             "Validation assessment cannot use final-holdout evidence."
         )
 
+    # --------------------------------------------------
+    # LIMITATIONS
+    # --------------------------------------------------
+
     for limitation in interpretation.limitations:
         validate_paths(
             limitation.evidence_refs,
             label="Limitation",
         )
 
+    # --------------------------------------------------
+    # NEXT-STEP GOVERNANCE
+    # --------------------------------------------------
+
     next_step = interpretation.next_step
 
-    # Enforce follow-up governance BEFORE checking whether the
-    # referenced paths exist in the evidence catalog.
     if next_step.action == "follow_up_experiment":
+
         allowed_prefixes = (
             "stages.development.",
             "stages.validation.",

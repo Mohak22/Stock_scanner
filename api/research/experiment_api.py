@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import gzip
 import urllib.error
 import urllib.request
 from datetime import date, datetime
@@ -304,20 +305,47 @@ class GitHubStore:
         if sha:
             body["sha"] = sha
 
-        payload = self._request(
-            "PUT",
-            self.url(path),
-            body,
-        )
 
-        commit_sha = payload.get("commit", {}).get("sha", "")
-
-        if not commit_sha:
-            raise RuntimeError(
-                f"GitHub did not return a commit SHA for: {path}"
+        try:
+            payload = self._request(
+                "PUT",
+                self.url(path),
+                body,
             )
 
-        return commit_sha
+            commit_sha = (
+                payload.get("commit", {}).get("sha", "")
+            )
+
+            if not commit_sha:
+                raise RuntimeError(
+                    f"GitHub did not return a commit SHA for: {path}"
+                )
+
+            return commit_sha
+
+        except RuntimeError as exc:
+
+            error_text = str(exc).lower()
+
+            is_large_file_error = (
+                "(422):" in error_text
+                and (
+                    "file is too large" in error_text
+                    or "too large to be processed" in error_text
+                )
+            )
+
+            if not is_large_file_error:
+                raise
+
+            return self.put_large_via_git_data_api(
+                path=path,
+                serialized=serialized,
+                message=message,
+                expected_sha=sha,
+            )
+
 
     def delete(
         self,
@@ -355,11 +383,228 @@ class GitHubStore:
                 f"GitHub blob content missing: {sha}"
             )
 
-        content = base64.b64decode(
-            payload["content"]
-        ).decode("utf-8")
+        raw = base64.b64decode(payload["content"])
 
-        return json.loads(content)
+        # Backward compatibility:
+        # Existing experiments are ordinary JSON.
+        # Large experiments saved by the new fallback are gzip.
+        if raw.startswith(b"\x1f\x8b"):
+            raw = gzip.decompress(raw)
+
+        try:
+            return json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise RuntimeError(
+                f"Could not decode experiment blob: {sha}"
+            ) from exc
+
+    def put_large_via_git_data_api(
+        self,
+        path: str,
+        serialized: str,
+        message: str,
+        expected_sha: str | None = None,
+    ) -> str:
+        """
+        Save an oversized JSON experiment using GitHub's Git Data API.
+
+        The JSON is compressed before creating the Git blob.
+        The file retains its existing path and is transparently
+        decompressed by get_blob().
+        """
+
+        raw = serialized.encode("utf-8")
+
+        compressed = gzip.compress(
+            raw,
+            compresslevel=6,
+            mtime=0,
+        )
+
+        # Compression should normally reduce research-result size.
+        # Keep the original if compression makes it larger.
+        if len(compressed) < len(raw):
+            stored_bytes = compressed
+        else:
+            stored_bytes = raw
+
+        # GitHub Git blobs have a hard size limit.
+        # Leave headroom below the 100 MB boundary.
+        max_blob_size = 90 * 1024 * 1024
+
+        if len(stored_bytes) > max_blob_size:
+            raise RuntimeError(
+                "Compressed experiment still exceeds the safe "
+                "GitHub blob size limit. Use external object storage "
+                "for this experiment instead."
+            )
+
+        # --------------------------------------------------
+        # VERIFY CURRENT FILE STATE
+        # --------------------------------------------------
+
+        try:
+            current_file = self._request(
+                "GET",
+                self.url(path),
+            )
+            current_sha = current_file.get("sha")
+
+        except RuntimeError as exc:
+            if "(404):" not in str(exc):
+                raise
+
+            current_sha = None
+
+        if expected_sha is not None:
+            if current_sha != expected_sha:
+                raise RuntimeError(
+                    "Experiment changed during save. "
+                    "Refusing to overwrite a newer version."
+                )
+        elif current_sha is not None:
+            raise RuntimeError(
+                "Experiment file already exists. "
+                "Refusing to overwrite it without its current SHA."
+            )
+
+        # --------------------------------------------------
+        # GET CURRENT BRANCH COMMIT
+        # --------------------------------------------------
+
+        ref_payload = self._request(
+            "GET",
+            (
+                f"{API}/repos/{self.repository}"
+                f"/git/ref/heads/{BRANCH}"
+            ),
+        )
+
+        parent_sha = (
+            ref_payload.get("object", {}).get("sha")
+        )
+
+        if not parent_sha:
+            raise RuntimeError(
+                "Could not resolve GitHub branch HEAD."
+            )
+
+        parent_commit = self._request(
+            "GET",
+            (
+                f"{API}/repos/{self.repository}"
+                f"/git/commits/{parent_sha}"
+            ),
+        )
+
+        base_tree = (
+            parent_commit.get("tree", {}).get("sha")
+        )
+
+        if not base_tree:
+            raise RuntimeError(
+                "Could not resolve GitHub base tree."
+            )
+
+        # --------------------------------------------------
+        # CREATE GIT BLOB
+        # --------------------------------------------------
+
+        encoded = base64.b64encode(
+            stored_bytes
+        ).decode("ascii")
+
+        blob_payload = self._request(
+            "POST",
+            f"{API}/repos/{self.repository}/git/blobs",
+            {
+                "content": encoded,
+                "encoding": "base64",
+            },
+        )
+
+        blob_sha = blob_payload.get("sha")
+
+        if not blob_sha:
+            raise RuntimeError(
+                "GitHub did not return the new blob SHA."
+            )
+
+        # --------------------------------------------------
+        # CREATE TREE
+        # --------------------------------------------------
+
+        tree_payload = self._request(
+            "POST",
+            f"{API}/repos/{self.repository}/git/trees",
+            {
+                "base_tree": base_tree,
+                "tree": [
+                    {
+                        "path": path,
+                        "mode": "100644",
+                        "type": "blob",
+                        "sha": blob_sha,
+                    }
+                ],
+            },
+        )
+
+        tree_sha = tree_payload.get("sha")
+
+        if not tree_sha:
+            raise RuntimeError(
+                "GitHub did not return the new tree SHA."
+            )
+
+        # --------------------------------------------------
+        # CREATE COMMIT
+        # --------------------------------------------------
+
+        commit_payload = self._request(
+            "POST",
+            f"{API}/repos/{self.repository}/git/commits",
+            {
+                "message": message,
+                "tree": tree_sha,
+                "parents": [parent_sha],
+            },
+        )
+
+        commit_sha = commit_payload.get("sha")
+
+        if not commit_sha:
+            raise RuntimeError(
+                "GitHub did not return the new commit SHA."
+            )
+
+        # --------------------------------------------------
+        # MOVE BRANCH FORWARD
+        # --------------------------------------------------
+
+        updated_ref = self._request(
+            "PATCH",
+            (
+                f"{API}/repos/{self.repository}"
+                f"/git/refs/heads/{BRANCH}"
+            ),
+            {
+                "sha": commit_sha,
+                "force": False,
+            },
+        )
+
+        actual_sha = (
+            updated_ref.get("object", {}).get("sha")
+        )
+
+        if actual_sha != commit_sha:
+            raise RuntimeError(
+                "GitHub branch update could not be verified."
+            )
+
+        return commit_sha
+
 
     def tree(self) -> list[dict]:
 
@@ -864,9 +1109,18 @@ def save_experiment(
                 f"Save research experiment {experiment_id_value}",
             )
         except RuntimeError as exc:
-            if not source_agent_run_id or not ("(409):" in str(exc) or "(422):" in str(exc)):
+            # A 422 file-size error is handled by GitHubStore.put()
+            # through the compressed Git Data API fallback.
+            # Only a 409 conflict should enter duplicate-save recovery.
+            if (
+                not source_agent_run_id
+                or "(409):" not in str(exc)
+            ):
                 raise
-            existing, existing_sha = store.get_large(experiment_path(experiment_id_value))
+
+            existing, existing_sha = store.get_large(
+                experiment_path(experiment_id_value)
+            )
             if existing.get("source_agent_run_id") != source_agent_run_id:
                 raise HTTPException(status_code=409, detail="Experiment identity collision during concurrent save.") from exc
             record = existing

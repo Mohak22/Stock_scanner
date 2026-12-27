@@ -14,6 +14,8 @@ from api.research_assistant.recommendations import (
 
 from api.research_assistant.interpretation import (
     collect_evidence_reference_paths,
+    validate_interpretation_references,
+    ResearchInterpretation,
 )
 
 
@@ -297,3 +299,150 @@ def test_insufficient_interpretation_blocks_followup():
     )
 
     assert recommendation["action"] == "collect_more_evidence"
+
+
+def test_reference_catalogue_includes_paths_after_600_scalars():
+    evidence = {
+        "stages": {
+            "development": {
+                "large_section": {
+                    f"metric_{i}": i
+                    for i in range(700)
+                },
+                "cost_analysis": {
+                    "by_horizon": {
+                        "T+1": {
+                            "average_net_return_pct": 1.25
+                        }
+                    }
+                },
+            }
+        }
+    }
+
+    paths = collect_evidence_reference_paths(evidence)
+
+    assert (
+        "stages.development.cost_analysis.by_horizon."
+        "T+1.average_net_return_pct"
+    ) in paths
+
+
+def test_stage_relative_finding_reference_is_canonicalized():
+    evidence = {
+        "stages": {
+            "development": {
+                "cost_analysis": {
+                    "by_horizon": {
+                        "T+1": {
+                            "average_net_return_pct": 1.25
+                        }
+                    }
+                }
+            },
+            "validation": {
+                "performance": {
+                    "sample_size": 100
+                }
+            },
+        }
+    }
+
+    interpretation = ResearchInterpretation.model_validate({
+        "status": "complete",
+        "research_question": "Test research question",
+        "hypothesis": "Test hypothesis",
+        "overall_assessment": "potential_signal",
+        "executive_summary": "Evidence summary.",
+        "findings": [
+            {
+                "stage": "development",
+                "category": "cost",
+                "title": "Net return",
+                "explanation": "Net return was positive.",
+                "evidence_refs": [
+                    "cost_analysis.by_horizon.T+1.average_net_return_pct"
+                ],
+            }
+        ],
+        "validation_assessment": {
+            "status": "consistent",
+            "explanation": "Validation evidence is available.",
+            "evidence_refs": [
+                "stages.validation.performance.sample_size"
+            ],
+        },
+        "limitations": [],
+        "next_step": {
+            "action": "no_recommendation",
+            "title": "No recommendation",
+            "rationale": "No follow-up selected.",
+            "evidence_refs": [],
+        },
+    })
+
+    validate_interpretation_references(
+        interpretation,
+        evidence,
+    )
+
+    assert interpretation.findings[0].evidence_refs == [
+        "stages.development.cost_analysis.by_horizon."
+        "T+1.average_net_return_pct"
+    ]
+
+
+def test_unsupported_stage_relative_reference_still_fails():
+    evidence = {
+        "stages": {
+            "development": {
+                "cost_analysis": {
+                    "by_horizon": {
+                        "T+1": {
+                            "average_net_return_pct": 1.25
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    interpretation = ResearchInterpretation.model_validate({
+        "status": "complete",
+        "research_question": "Test research question",
+        "hypothesis": "Test hypothesis",
+        "overall_assessment": "potential_signal",
+        "executive_summary": "Evidence summary.",
+        "findings": [
+            {
+                "stage": "development",
+                "category": "cost",
+                "title": "Unsupported metric",
+                "explanation": "This reference does not exist.",
+                "evidence_refs": ["cost_analysis.nonexistent_metric"],
+            }
+        ],
+        "validation_assessment": {
+            "status": "not_available",
+            "explanation": "No validation evidence.",
+            "evidence_refs": [],
+        },
+        "limitations": [],
+        "next_step": {
+            "action": "no_recommendation",
+            "title": "No recommendation",
+            "rationale": "No recommendation.",
+            "evidence_refs": [],
+        },
+    })
+
+    import pytest
+
+    with pytest.raises(
+        ValueError,
+        match="unsupported evidence reference",
+    ):
+        validate_interpretation_references(
+            interpretation,
+            evidence,
+        )

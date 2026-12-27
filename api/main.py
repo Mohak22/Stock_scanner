@@ -61,7 +61,7 @@ if not DEMO_MODE:
 
 app = FastAPI(
     title="Stock Scanner Research Cockpit API",
-    version="1.1.0",
+    version="1.1.1",
     description=(
         "Research API backed by the STOCK_SCANNER_DATA GitHub repository. "
         + (
@@ -98,12 +98,15 @@ if not DEMO_MODE:
     app.include_router(research_assistant_router)
     app.include_router(research_campaign_router)
 
-repository = ResearchDataRepository()
+# ============================================================
+# DATA REPOSITORY
+# ============================================================
 
-data_revision = repository.get_revision()
-universe_revision = repository.get_file_revision(
-    "research_universe.csv"
-)
+# Initialise the repository client without making network calls.
+# GitHub requests happen only when an endpoint or research run
+# actually needs remote data.
+
+repository = ResearchDataRepository()
 
 # Simple per-client in-memory rate limit for LLM-backed suggestions.
 _agent_request_times = defaultdict(deque)

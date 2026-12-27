@@ -266,6 +266,57 @@ def _apply_deterministic_action_cues(
     return action
 
 
+def _parse_research_router_json(raw_text: str) -> dict:
+    """
+    Safely extract and parse the JSON object returned by Gemini.
+
+    Handles:
+    - JSON surrounded by whitespace.
+    - Markdown JSON fences.
+    - Recoverable text before or after the JSON object.
+
+    Does not attempt to fabricate missing fields or repair
+    incomplete/truncated JSON.
+    """
+
+    if not isinstance(raw_text, str) or not raw_text.strip():
+        raise ValueError("Gemini returned an empty response.")
+
+    cleaned = raw_text.strip()
+
+    # Remove optional Markdown fences.
+    if cleaned.startswith("```"):
+        lines = cleaned.splitlines()
+
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+
+        cleaned = "\n".join(lines).strip()
+
+    # Locate the beginning of the JSON object.
+    start = cleaned.find("{")
+
+    if start == -1:
+        raise ValueError("No JSON object found in Gemini response.")
+
+    decoder = json.JSONDecoder()
+
+    try:
+        result, _ = decoder.raw_decode(cleaned[start:])
+    except json.JSONDecodeError as exc:
+        raise ValueError(
+            f"Gemini returned incomplete or malformed JSON: {exc}"
+        ) from exc
+
+    if not isinstance(result, dict):
+        raise ValueError("Research router response must be a JSON object.")
+
+    return result
+
+
 def _call_research_router(
     messages: list[dict],
     latest_user_message: str,
@@ -282,10 +333,17 @@ def _call_research_router(
 
     model = os.getenv(
         "RESEARCH_ROUTER_MODEL",
-        os.getenv("RESEARCH_AGENT_MODEL", "gemini-3.5-flash-lite"),
+        os.getenv(
+            "RESEARCH_AGENT_MODEL",
+            "gemini-3.5-flash-lite",
+        ),
     )
 
     client = genai.Client(api_key=api_key)
+
+    # --------------------------------------------------------
+    # 1. PREPARE EXPERIMENT CONTEXT
+    # --------------------------------------------------------
 
     experiment_references = [
         {
@@ -299,6 +357,10 @@ def _call_research_router(
         }
         for item in (available_experiments or [])
     ]
+
+    # --------------------------------------------------------
+    # 2. SYSTEM PROMPT
+    # --------------------------------------------------------
 
     system_prompt = """
 You are the conversational research assistant for Stock Scanner.
@@ -347,27 +409,18 @@ For propose_experiment, classify research_action:
    The user wants to change an existing proposal's configuration.
    This can apply to pending, rejected, failed or unapproved proposals.
    It does NOT require completed experiment evidence.
-   Examples:
-   - "Change the RSI threshold in the previous proposal."
-   - "Keep everything else but add a volume filter."
-   - "Revise proposal ledger-123."
-   - "Use the same configuration but change the holding period."
 
 3. follow_up:
    The user wants a new investigation informed by the results/evidence
    of a previously completed experiment.
    Follow-up requires completed, approved experiment evidence.
-   Examples:
-   - "Based on the results, test whether the effect holds in another regime."
-   - "What do the results suggest we should investigate next?"
 
 4. ambiguous:
    Use when the intended action or target cannot be identified.
 
 IMPORTANT DISTINCTIONS:
 - Revising a proposal is NOT the same as following up on results.
-- A revision changes the proposed configuration; it does not use
-  completed experiment evidence.
+- A revision changes the proposed configuration.
 - A follow-up uses evidence from a completed, approved experiment.
 - Do not classify every mention of a previous experiment as a revision.
 - If the user clearly requests a new independent experiment, use
@@ -378,9 +431,12 @@ IMPORTANT DISTINCTIONS:
 - For non-proposal intents, research_action and referenced_experiment_id
   must be null.
 
-Return exactly these JSON keys:
+RETURN CONTRACT:
+
+Return exactly one valid JSON object with these keys:
+
 {
-  "intent": "...",
+  "intent": "research_question",
   "response": "Markdown answer shown to the user",
   "needs_follow_up": false,
   "follow_up_question": "",
@@ -390,87 +446,246 @@ Return exactly these JSON keys:
   "referenced_experiment_id": null
 }
 
+FIELD REQUIREMENTS:
+- intent must be one of the allowed intents.
+- response must be a non-empty string.
+- needs_follow_up must be a JSON boolean.
+- follow_up_question must be a string.
+- research_question must be a string.
+- hypothesis must be a string.
+- research_action must be null or an allowed research action.
+- referenced_experiment_id must be null or an existing supplied ID.
+
 A proposal is only a research idea. Do not claim it has been
 configured, approved or executed.
 
-Return valid JSON only. Do not use Markdown fences.
+Return JSON only. Never use Markdown fences.
 """
 
     prompt = (
         system_prompt
         + "\n\nAVAILABLE EXPERIMENTS:\n"
-        + json.dumps(experiment_references, ensure_ascii=False, default=str)
+        + json.dumps(
+            experiment_references,
+            ensure_ascii=False,
+            default=str,
+        )
         + "\n\nRECENT CONVERSATION:\n"
-        + json.dumps(messages, ensure_ascii=False, default=str)
+        + json.dumps(
+            messages,
+            ensure_ascii=False,
+            default=str,
+        )
         + "\n\nLATEST USER MESSAGE:\n"
         + latest_user_message
     )
 
+    # --------------------------------------------------------
+    # 3. GEMINI GENERATION WITH CONTROLLED RETRY
+    # --------------------------------------------------------
+
     response = None
     result = None
-    raw_text = None
+    last_error = None
 
-    initial_budget = _response_budget(latest_user_message)
+    output_budgets = [4096, 6144]
 
-    for attempt in range(2):
-        output_budget = (
-            initial_budget
-            if attempt == 0
-            else max(2400, initial_budget * 2)
-        )
+    for attempt, output_budget in enumerate(output_budgets, start=1):
 
-        response = client.models.generate_content(
-            model=model,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                temperature=0.1,
-                max_output_tokens=output_budget,
-                response_mime_type="application/json",
-            ),
-        )
+        current_prompt = prompt
+
+        if attempt > 1:
+            current_prompt += """
+
+IMPORTANT RETRY INSTRUCTION:
+
+Your previous response could not be parsed as a complete JSON object.
+
+Generate a fresh response to the original request.
+
+Requirements:
+- Return one complete JSON object.
+- Include all eight required keys.
+- Keep the response concise but useful.
+- Do not include Markdown fences.
+- Do not include explanations outside JSON.
+- Ensure all strings are properly escaped.
+- Do not truncate the response.
+"""
+
+        try:
+            response = client.models.generate_content(
+                model=model,
+                contents=current_prompt,
+                config=types.GenerateContentConfig(
+                    temperature=0.0,
+                    max_output_tokens=output_budget,
+                    response_mime_type="application/json",
+                ),
+            )
+
+        except Exception:
+            logger.exception(
+                "Gemini research router API call failed "
+                "(attempt=%s, model=%s).",
+                attempt,
+                model,
+            )
+            raise
 
         raw_text = getattr(response, "text", None)
 
         if not raw_text:
+            last_error = "Gemini returned an empty response."
+
+            logger.warning(
+                "Research router returned empty output "
+                "(attempt=%s, model=%s).",
+                attempt,
+                model,
+            )
             continue
 
         try:
-            result = json.loads(raw_text)
-            break
-        except json.JSONDecodeError:
+            result = _parse_research_router_json(raw_text)
+
+        except ValueError as exc:
+            last_error = str(exc)
+
+            candidate_finish_reason = None
+
+            candidates = getattr(response, "candidates", None) or []
+
+            if candidates:
+                candidate_finish_reason = getattr(
+                    candidates[0],
+                    "finish_reason",
+                    None,
+                )
+
             logger.warning(
-                "Research router returned invalid JSON "
-                "(attempt=%s, model=%s, output_chars=%s).",
-                attempt + 1,
+                "Research router JSON parsing failed "
+                "(attempt=%s, model=%s, output_chars=%s, "
+                "finish_reason=%s, error=%s).",
+                attempt,
                 model,
                 len(raw_text),
+                candidate_finish_reason,
+                last_error,
             )
 
-    if not isinstance(result, dict):
-        raise RuntimeError(
-            "The research router returned an invalid or incomplete "
-            "response after retry. Please retry your message."
+            result = None
+            continue
+
+        # ----------------------------------------------------
+        # 4. VALIDATE THE RESPONSE CONTRACT
+        # ----------------------------------------------------
+
+        required_fields = {
+            "intent",
+            "response",
+            "needs_follow_up",
+            "follow_up_question",
+            "research_question",
+            "hypothesis",
+            "research_action",
+            "referenced_experiment_id",
+        }
+
+        missing_fields = required_fields.difference(result.keys())
+
+        if missing_fields:
+            last_error = (
+                "Missing required fields: "
+                + ", ".join(sorted(missing_fields))
+            )
+
+            logger.warning(
+                "Research router returned incomplete schema "
+                "(attempt=%s, missing=%s).",
+                attempt,
+                sorted(missing_fields),
+            )
+
+            result = None
+            continue
+
+        if result.get("intent") not in ALLOWED_INTENTS:
+            last_error = "Invalid research intent."
+
+            logger.warning(
+                "Research router returned invalid intent: %s",
+                result.get("intent"),
+            )
+
+            result = None
+            continue
+
+        if not isinstance(result.get("response"), str):
+            last_error = "Router response must be a string."
+            result = None
+            continue
+
+        if not result["response"].strip():
+            last_error = "Router response is empty."
+            result = None
+            continue
+
+        if not isinstance(result.get("needs_follow_up"), bool):
+            last_error = "needs_follow_up must be a JSON boolean."
+            result = None
+            continue
+
+        string_fields = (
+            "follow_up_question",
+            "research_question",
+            "hypothesis",
         )
 
-    intent = result.get("intent")
+        invalid_string_field = next(
+            (
+                field
+                for field in string_fields
+                if not isinstance(result.get(field), str)
+            ),
+            None,
+        )
 
-    if intent not in ALLOWED_INTENTS:
-        raise ValueError("The research assistant returned an invalid intent.")
+        if invalid_string_field:
+            last_error = (
+                f"{invalid_string_field} must be a string."
+            )
+            result = None
+            continue
 
-    assistant_text = str(result.get("response", "")).strip()
+        # All structural validation passed.
+        break
 
-    if not assistant_text:
-        raise RuntimeError("The research assistant returned an empty answer.")
+    # --------------------------------------------------------
+    # 5. FINAL FAILURE HANDLING
+    # --------------------------------------------------------
+    
+    if not isinstance(result, dict):
+        raise RuntimeError(
+            "Research router returned an invalid or incomplete response "
+            "after retry. "
+            f"Last error: {last_error}"
+        )
+
+    # --------------------------------------------------------
+    # 6. NORMALIZE RESEARCH ACTION
+    # --------------------------------------------------------
+
+    intent = result["intent"]
+
+    assistant_text = result["response"].strip()
 
     result["response"] = assistant_text
-    result["needs_follow_up"] = bool(result.get("needs_follow_up", False))
-    result["follow_up_question"] = str(result.get("follow_up_question", ""))
-    result["research_question"] = str(result.get("research_question", ""))
-    result["hypothesis"] = str(result.get("hypothesis", ""))
 
     action = result.get("research_action")
 
     if intent == "propose_experiment":
+
         if action not in ALLOWED_RESEARCH_ACTIONS:
             action = "ambiguous"
 
@@ -478,40 +693,76 @@ Return valid JSON only. Do not use Markdown fences.
             message=latest_user_message,
             action=action,
         )
+
     else:
         action = None
 
     result["research_action"] = action
 
+    # --------------------------------------------------------
+    # 7. RESOLVE EXPERIMENT REFERENCE
+    # --------------------------------------------------------
+
     reference = result.get("referenced_experiment_id")
-    reference = str(reference).strip() if reference else None
+
+    reference = (
+        str(reference).strip()
+        if reference
+        else None
+    )
 
     explicit_reference = _find_explicit_reference(
         latest_user_message,
         available_experiments or [],
     )
 
+    # Never accept an invented reference from the LLM.
+    valid_references = {
+        str(item.get(key))
+        for item in (available_experiments or [])
+        for key in ("ledger_id", "experiment_id")
+        if item.get(key)
+    }
+
+    if reference not in valid_references:
+        reference = None
+
     result["referenced_experiment_id"] = (
         explicit_reference or reference
     )
 
-    usage_metadata = getattr(response, "usage_metadata", None)
+    # --------------------------------------------------------
+    # 8. USAGE METADATA
+    # --------------------------------------------------------
+
+    usage_metadata = getattr(
+        response,
+        "usage_metadata",
+        None,
+    )
 
     usage = {
         "provider": "gemini",
         "model": model,
         "input_tokens": getattr(
-            usage_metadata, "prompt_token_count", 0
+            usage_metadata,
+            "prompt_token_count",
+            0,
         ) or 0,
         "output_tokens": getattr(
-            usage_metadata, "candidates_token_count", 0
+            usage_metadata,
+            "candidates_token_count",
+            0,
         ) or 0,
         "total_tokens": getattr(
-            usage_metadata, "total_token_count", 0
+            usage_metadata,
+            "total_token_count",
+            0,
         ) or 0,
     }
 
     return result, usage
+
 
 
 def _persist_langgraph_proposal(
