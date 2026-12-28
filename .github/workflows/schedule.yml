@@ -38,6 +38,7 @@ jobs:
 
       - name: Run Stock Scanner
         env:
+          STOCK_SCANNER_DATA_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
           SENDER_EMAIL: ${{ secrets.SENDER_EMAIL }}
           EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
           RECEIVER_EMAILS: ${{ secrets.RECEIVER_EMAILS }}
