@@ -1,9 +1,4 @@
 # -*- coding: utf-8 -*-
-"""
-Created on Tue Oct 13 16:49:33 2026
-
-@author: mohak
-"""
 
 import pandas as pd
 import pytest
@@ -11,145 +6,104 @@ import pytest
 from api.research.universe import (
     apply_point_in_time_universe,
     apply_research_universe,
+    load_master_universe_dataframe,
 )
 
 
-def test_point_in_time_keeps_historical_symbols_without_current_snapshot():
-    # OLDCO represents a company that may no longer appear in today's
-    # universe. The historical bhavcopy record must still be retained.
-    data = pd.DataFrame(
-        {
-            "SYMBOL": ["OLDCO", "RELIANCE", "NEWCO"],
-            "SERIES": ["EQ", "EQ", "EQ"],
-            "TIMESTAMP": [
-                "2020-01-02",
-                "2020-01-02",
-                "2025-01-02",
-            ],
-            "CLOSE": [100.0, 2000.0, 50.0],
-        }
-    )
+class FakeResearchRepository:
+    def __init__(self, universe: pd.DataFrame):
+        self.universe = universe
+        self.calls = []
 
-    result = apply_point_in_time_universe(data)
-
-    assert set(result["SYMBOL"]) == {
-        "OLDCO",
-        "RELIANCE",
-        "NEWCO",
-    }
-
-    assert "CLOSE" in result.columns
+    def load_csv(self, path: str, ref: str | None = None):
+        self.calls.append((path, ref))
+        return self.universe.copy()
 
 
-def test_point_in_time_normalizes_symbol_and_date():
-    data = pd.DataFrame(
-        {
-            "SYMBOL": [" reliance ", "tcs"],
-            "SERIES": ["EQ", "EQ"],
-            "TIMESTAMP": [
-                "2020-01-02 15:30:00",
-                "2020-01-03 00:00:00",
-            ],
-            "CLOSE": [100.0, 200.0],
-        }
-    )
+def test_all_stocks_uses_current_master_universe_snapshot():
+    master = pd.DataFrame({
+        "SYMBOL": ["RELIANCE", "TCS", "INFY", " tcs "],
+    })
+    repository = FakeResearchRepository(master)
 
-    result = apply_point_in_time_universe(data)
-
-    assert result["SYMBOL"].tolist() == ["RELIANCE", "TCS"]
-    assert result["TIMESTAMP"].tolist() == [
-        pd.Timestamp("2020-01-02"),
-        pd.Timestamp("2020-01-03"),
-    ]
-
-
-def test_point_in_time_drops_invalid_symbol_or_timestamp():
-    data = pd.DataFrame(
-        {
-            "SYMBOL": ["RELIANCE", None, "TCS"],
-            "SERIES": ["EQ", "EQ", "EQ"],
-            "TIMESTAMP": [
-                "2020-01-02",
-                "2020-01-02",
-                "not-a-date",
-            ],
-            "CLOSE": [100.0, 200.0, 300.0],
-        }
-    )
-
-    result = apply_point_in_time_universe(data)
-
-    assert len(result) == 1
-    assert result.iloc[0]["SYMBOL"] == "RELIANCE"
-
-
-
-def test_point_in_time_fails_when_required_columns_are_missing():
-    data = pd.DataFrame(
-        {
-            "SYMBOL": ["RELIANCE"],
-            "SERIES": ["EQ"],
-            "CLOSE": [100.0],
-        }
-    )
-
-    with pytest.raises(ValueError, match="TIMESTAMP"):
-        apply_point_in_time_universe(data)
-
-
-def test_point_in_time_fails_when_no_valid_rows_remain():
-    data = pd.DataFrame(
-        {
-            "SYMBOL": [None],
-            "SERIES": ["EQ"],
-            "TIMESTAMP": ["not-a-date"],
-            "CLOSE": [100.0],
-        }
-    )
-
-    with pytest.raises(
-        ValueError,
-        match="No valid historical EQ-bhavcopy symbol/date records",
-    ):
-        apply_point_in_time_universe(data)
-
-
-def test_research_universe_routes_point_in_time_mode():
-    data = pd.DataFrame(
-        {
-            "SYMBOL": ["OLDCO"],
-            "SERIES": ["EQ"],
-            "TIMESTAMP": ["2020-01-02"],
-            "CLOSE": [100.0],
-        }
-    )
+    data = pd.DataFrame({
+        "SYMBOL": ["RELIANCE", "TCS", "INFY", "OLDCO"],
+        "TIMESTAMP": ["2020-01-02"] * 4,
+        "CLOSE": [100.0, 200.0, 300.0, 50.0],
+    })
 
     result = apply_research_universe(
         data,
-        membership_basis="point_in_time",
+        membership_basis="current_snapshot",
+        repository=repository,
+        ref="data-revision-123",
     )
 
-    assert result["SYMBOL"].tolist() == ["OLDCO"]
+    assert set(result["SYMBOL"]) == {
+        "RELIANCE",
+        "TCS",
+        "INFY",
+    }
+    assert repository.calls == [
+        ("master_universe.csv", "data-revision-123")
+    ]
 
 
-def test_point_in_time_excludes_non_equity_series():
-    data = pd.DataFrame(
-        {
-            "SYMBOL": ["RELIANCE", "RELIANCE", "OLDCO"],
-            "SERIES": ["EQ", "BE", "EQ"],
-            "TIMESTAMP": [
-                "2020-01-02",
-                "2020-01-02",
-                "2020-01-02",
-            ],
-            "CLOSE": [100.0, 101.0, 50.0],
-        }
+def test_master_universe_loader_normalizes_and_deduplicates_symbols():
+    repository = FakeResearchRepository(
+        pd.DataFrame({
+            "SYMBOL": [" reliance ", "TCS", "tcs", "", None],
+        })
     )
 
-    result = apply_point_in_time_universe(data)
+    result = load_master_universe_dataframe(
+        repository=repository,
+        ref="data-revision-456",
+    )
 
-    assert set(result["SYMBOL"]) == {"RELIANCE", "OLDCO"}
-    assert result["SERIES"].eq("EQ").all()
+    assert result["SYMBOL"].tolist() == [
+        "RELIANCE",
+        "TCS",
+    ]
+    assert repository.calls == [
+        ("master_universe.csv", "data-revision-456")
+    ]
+
+
+def test_master_universe_loader_fails_on_empty_universe():
+    repository = FakeResearchRepository(
+        pd.DataFrame({"SYMBOL": ["", None]})
+    )
+
+    with pytest.raises(ValueError, match="master_universe.csv"):
+        load_master_universe_dataframe(repository=repository)
+
+
+def test_legacy_unrestricted_point_in_time_route_is_disabled():
+    data = pd.DataFrame({
+        "SYMBOL": ["OLDCO"],
+        "SERIES": ["EQ"],
+        "TIMESTAMP": ["2020-01-02"],
+        "CLOSE": [100.0],
+    })
+
+    with pytest.raises(ValueError, match="Unrestricted point-in-time"):
+        apply_point_in_time_universe(data)
+
+
+def test_point_in_time_membership_is_not_available_through_router():
+    data = pd.DataFrame({
+        "SYMBOL": ["OLDCO"],
+        "SERIES": ["EQ"],
+        "TIMESTAMP": ["2020-01-02"],
+        "CLOSE": [100.0],
+    })
+
+    with pytest.raises(ValueError, match="Unrestricted point-in-time"):
+        apply_research_universe(
+            data,
+            membership_basis="point_in_time",
+        )
 
 
 def test_session_coverage_passes_when_all_sessions_exist():
