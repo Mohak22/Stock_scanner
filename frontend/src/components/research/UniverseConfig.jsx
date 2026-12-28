@@ -47,8 +47,6 @@ function UniverseConfig({ value, onChange }) {
   const type = value?.type || 'all_stocks'
   const selectedValue = value?.value || ''
 
-  const membershipBasis = 'current_snapshot'
-
   function updateType(newType) {
     onChange({
       type: newType,
