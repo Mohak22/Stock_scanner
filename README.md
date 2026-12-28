@@ -90,19 +90,21 @@ The executor also calculates selected diagnostic context features independently 
 
 The research API supports:
 
-- All stocks.
+- **All stocks:** the current liquidity-screened master universe from `STOCK_SCANNER_DATA/master_universe.csv`.
 - Explicit symbol lists.
 - Macro-sector, sector, industry and basic-industry classifications.
-- Current Nifty 500 constituents (the <code>major_stocks</code> universe).
+- Current Nifty 500 constituents (the `major_stocks` universe).
 - Current Nifty 50 constituents.
 
-Membership basis matters:
+For `all_stocks`, the Research Cockpit loads `master_universe.csv` at the same Git data revision as the historical Bhavcopy files. It then filters the historical rows to those current master-universe symbols. It does **not** use the unrestricted set of every symbol found in historical EQ-series Bhavcopy records.
 
-- **Point-in-time all-stocks research** is derived from the symbols and dates present in archived NSE equity-series (<code>EQ</code>) bhavcopy records. It does not filter historical data using today's research-universe file.
-- This is a **historical-tradability proxy**, not an official point-in-time listing/delisting master. Its reliability depends on the completeness and correctness of the archived bhavcopy history.
-- Sector, industry, Nifty 50 and Nifty 500 selections use current classification or constituent snapshots. They do not reconstruct historical sector classifications or historical index membership and can therefore introduce survivorship or classification bias into older periods.
+The master universe is rebuilt from the latest 20 processed Bhavcopy trading sessions. The current builder calculates each symbol's average daily traded-value proxy as `CLOSE × TOTTRDQTY`, retains symbols with an average of at least ₹1 crore, and requires the latest available close to be at least ₹30. The resulting file contains the current eligible symbols only; it is not a historical membership master. The list must be refreshed by running the data-preparation pipeline.
 
-For point-in-time all-stocks evaluation, the executor compares observed bhavcopy dates with NIFTY 50 benchmark sessions and fails the research request when a required benchmark session is missing, subject to the explicitly documented special-session exception in the code.
+This current-snapshot method is intentionally broader than Nifty 500 but narrower than unrestricted EQ-bhavcopy history. Applying today's eligible list to older dates can introduce survivorship and universe-selection bias. Historical results should therefore be interpreted as performance among today's eligible stocks, not as a point-in-time historical investable universe.
+
+- `major_stocks` uses the current Nifty 500 constituent snapshot.
+- `nifty_50` uses the current Nifty 50 constituent snapshot.
+- Sector and industry classifications are current snapshots, not historical classifications.
 
 ### 3. Chronological development, validation and final holdout
 
@@ -705,7 +707,7 @@ These limitations are material to interpreting research outputs and operating th
 3. **Transaction charges are estimates.** Actual broker-specific charges, rounding, minimum fees and applicable schedules may differ.
 4. **Random-baseline p-values are nominal.** Serial dependence, overlapping outcomes and cross-security dependence are not fully corrected.
 5. **Multiple-testing scope is limited.** Adjustments cover valid horizons within one run and stage, not all research experiments or parameter choices over time.
-6. **Universe history is imperfect.** Point-in-time all-stocks membership is based on archived EQ-series bhavcopy observations, not an authoritative listing/delisting master. Sector classifications and Nifty constituent snapshots are current rather than historical.
+6. **Universe history is imperfect.** The all-stocks Research Cockpit uses today's liquidity-screened master universe for historical periods, so historical results can contain survivorship and universe-selection bias. Sector classifications and Nifty constituent snapshots are also current rather than historical.
 7. **Data completeness is not certified.** Session-coverage checks can identify missing whole sessions relative to the benchmark, but cannot independently prove that every security record is present, accurate or complete.
 8. **Survivorship sensitivity is descriptive.** The top-10%-symbol exclusion uses realised outcomes from the same sample and is not a formal survivorship-bias correction.
 9. **Historical relationships may not persist.** Market structure, liquidity, transaction costs, regulation and participant behaviour change.
