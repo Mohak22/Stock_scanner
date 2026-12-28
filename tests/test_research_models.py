@@ -88,9 +88,17 @@ def test_outcome_definition_horizons_must_match():
         )
 
 
-def test_all_stocks_defaults_to_point_in_time():
+def test_all_stocks_defaults_to_current_master_snapshot():
     config = UniverseConfig(type="all_stocks")
-    assert config.membership_basis == "point_in_time"
+    assert config.membership_basis == "current_snapshot"
+
+
+def test_legacy_all_stocks_point_in_time_request_is_normalized():
+    config = UniverseConfig(
+        type="all_stocks",
+        membership_basis="point_in_time",
+    )
+    assert config.membership_basis == "current_snapshot"
 
 
 def test_sector_defaults_to_current_snapshot():
