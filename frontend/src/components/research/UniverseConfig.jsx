@@ -47,19 +47,14 @@ function UniverseConfig({ value, onChange }) {
   const type = value?.type || 'all_stocks'
   const selectedValue = value?.value || ''
 
-  const membershipBasis =
-    value?.membership_basis ||
-    (type === 'all_stocks' ? 'point_in_time' : 'current_snapshot')
+  const membershipBasis = 'current_snapshot'
 
   function updateType(newType) {
     onChange({
       type: newType,
       value: '',
       symbols: [],
-      membership_basis:
-        newType === 'all_stocks'
-          ? 'point_in_time'
-          : 'current_snapshot',
+      membership_basis: 'current_snapshot',
     })
   }
 
@@ -67,14 +62,6 @@ function UniverseConfig({ value, onChange }) {
     onChange({
       ...value,
       value: newValue,
-    })
-  }
-
-  function updateMembershipBasis(newBasis) {
-    onChange({
-      ...value,
-      type: 'all_stocks',
-      membership_basis: newBasis,
     })
   }
 
@@ -105,29 +92,11 @@ function UniverseConfig({ value, onChange }) {
       </select>
 
       {type === 'all_stocks' && (
-        <>
-          <label>Historical membership</label>
-
-          <select
-            value={membershipBasis}
-            onChange={(event) =>
-              updateMembershipBasis(event.target.value)
-            }
-          >
-            <option value="point_in_time">
-              Point-in-time (historical bhavcopy)
-            </option>
-            <option value="current_snapshot">
-              Current universe snapshot
-            </option>
-          </select>
-
-          <span className="field-help">
-            Point-in-time mode uses symbols present in historical
-            EQ-bhavcopy records. Current-snapshot mode filters using
-            today's research universe and may introduce survivorship bias.
-          </span>
-        </>
+        <span className="field-help">
+          Uses the current liquidity-screened master_universe.csv snapshot.
+          The list is rebuilt from recent Bhavcopy data and applied to the
+          historical research period; historical membership is not reconstructed.
+        </span>
       )}
 
       {(type === 'nifty_50' || type === 'major_stocks') &&
@@ -189,7 +158,7 @@ function UniverseConfig({ value, onChange }) {
 
       <span className="field-help">
         {type === 'all_stocks'
-          ? `${universeData?.total_stocks || 0} stocks in current research universe (display count only)`
+          ? `${universeData?.master_universe_total || 0} stocks in current master universe`
           : type === 'major_stocks'
             ? `${universeData?.major_stocks_total || 0} current Nifty 500 constituents`
             : type === 'nifty_50'
