@@ -329,13 +329,25 @@ def execute_research(
         "Starting research",
     )
 
+    universe_file_by_type = {
+        "all_stocks": "master_universe.csv",
+        "major_stocks": "raw/nifty_500_universe.csv",
+        "nifty_50": "raw/raw/nifty_50_universe.csv",
+        "macro_sector": "research_universe.csv",
+        "sector": "research_universe.csv",
+        "industry": "research_universe.csv",
+        "basic_industry": "research_universe.csv",
+    }
+    universe_file = universe_file_by_type.get(
+        request.universe.type
+    )
     universe_revision = (
-        None
-        if request.universe.membership_basis == "point_in_time"
-        else repository.get_file_revision(
-            "research_universe.csv",
+        repository.get_file_revision(
+            universe_file,
             ref=data_revision,
         )
+        if universe_file is not None
+        else None
     )
 
     tracker.check_cancelled()
@@ -829,6 +841,8 @@ def execute_research(
             data = apply_research_universe(
                 data,
                 membership_basis,
+                repository=repository,
+                ref=data_revision,
             )
 
         except ValueError as exc:
@@ -1852,14 +1866,15 @@ def execute_research(
 
             "universe_membership_note": (
                 (
-                    "Point-in-time all-stocks universe is derived from "
-                    "symbol/date records in the archived historical NSE "
-                    "bhavcopy files. Today's research_universe.csv is not "
-                    "used to filter these historical rows. Validity depends "
-                    "on completeness of the archived bhavcopy files and "
-                    "their historical symbol coverage."
+                    "all_stocks uses the current STOCK_SCANNER_DATA/"
+                    "master_universe.csv snapshot. That list is generated "
+                    "from recent Bhavcopy liquidity and price filters and "
+                    "is applied to every historical date in this run. It "
+                    "is not point-in-time membership; historical results "
+                    "may therefore contain survivorship and universe-"
+                    "selection bias."
                 )
-                if membership_basis == "point_in_time"
+                if request.universe.type == "all_stocks"
                 else
                 (
                     "Nifty 50 research uses the current Nifty 50 constituent "
