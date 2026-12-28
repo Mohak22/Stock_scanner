@@ -36,8 +36,6 @@ RESEARCH_UNIVERSE_PATH = "research_universe.csv"
 # Current eligible stock list generated from recent Bhavcopy liquidity.
 MASTER_UNIVERSE_PATH = "master_universe.csv"
 
-POINT_IN_TIME_UNIVERSE_PATH = "research_universe_history.csv"
-
 MAJOR_STOCKS_UNIVERSE_PATH = "raw/nifty_500_universe.csv"
 
 NIFTY_50_UNIVERSE_PATH = "raw/raw/nifty_50_universe.csv"
@@ -146,104 +144,6 @@ def load_nifty_50_universe_dataframe() -> pd.DataFrame:
     )
 
 
-def load_point_in_time_universe_dataframe() -> pd.DataFrame:
-    repository = ResearchDataRepository()
-
-    dataframe = repository.load_csv(
-        POINT_IN_TIME_UNIVERSE_PATH
-    )
-
-    dataframe = _normalise_symbols(dataframe)
-
-    required_columns = {
-        "EFFECTIVE_FROM",
-        "EFFECTIVE_TO",
-    }
-
-    missing_columns = required_columns - set(dataframe.columns)
-
-    if missing_columns:
-        raise ValueError(
-            "Point-in-time universe is missing required "
-            f"columns: {sorted(missing_columns)}"
-        )
-
-    dataframe["EFFECTIVE_FROM"] = pd.to_datetime(
-        dataframe["EFFECTIVE_FROM"],
-        errors="coerce",
-    ).dt.normalize()
-
-    dataframe["EFFECTIVE_TO"] = pd.to_datetime(
-        dataframe["EFFECTIVE_TO"],
-        errors="coerce",
-    ).dt.normalize()
-
-    if dataframe[
-        ["EFFECTIVE_FROM", "EFFECTIVE_TO"]
-    ].isna().any().any():
-        raise ValueError(
-            "Point-in-time universe contains invalid "
-            "EFFECTIVE_FROM or EFFECTIVE_TO dates."
-        )
-
-    invalid_ranges = (
-        dataframe["EFFECTIVE_FROM"]
-        > dataframe["EFFECTIVE_TO"]
-    )
-
-    if invalid_ranges.any():
-        raise ValueError(
-            "Point-in-time universe contains membership "
-            "ranges where EFFECTIVE_FROM is after EFFECTIVE_TO."
-        )
-
-    duplicate_membership = dataframe.duplicated(
-        subset=[
-            "SYMBOL",
-            "EFFECTIVE_FROM",
-            "EFFECTIVE_TO",
-        ],
-        keep=False,
-    )
-
-    if duplicate_membership.any():
-        raise ValueError(
-            "Point-in-time universe contains duplicate "
-            "membership intervals."
-        )
-
-    ordered = dataframe.sort_values(
-        [
-            "SYMBOL",
-            "EFFECTIVE_FROM",
-            "EFFECTIVE_TO",
-        ]
-    ).copy()
-
-    ordered["PREVIOUS_EFFECTIVE_TO"] = (
-        ordered.groupby("SYMBOL")["EFFECTIVE_TO"].shift(1)
-    )
-
-    overlapping = (
-        ordered["PREVIOUS_EFFECTIVE_TO"].notna()
-        & (
-            ordered["EFFECTIVE_FROM"]
-            <= ordered["PREVIOUS_EFFECTIVE_TO"]
-        )
-    )
-
-    if overlapping.any():
-        raise ValueError(
-            "Point-in-time universe contains overlapping "
-            "membership intervals for at least one symbol."
-        )
-
-    return (
-        ordered.drop(columns=["PREVIOUS_EFFECTIVE_TO"])
-        .reset_index(drop=True)
-    )
-
-
 def get_research_universe_symbols() -> set[str]:
     dataframe = load_research_universe_dataframe()
     return set(dataframe["SYMBOL"].tolist())
@@ -274,14 +174,15 @@ def get_research_universe() -> dict:
 
 def apply_current_snapshot_universe(
     dataframe: pd.DataFrame,
+    repository: ResearchDataRepository | None = None,
+    ref: str | None = None,
 ) -> pd.DataFrame:
-    universe = load_research_universe_dataframe()
-
-    symbols = set(universe["SYMBOL"].tolist())
-
-    return dataframe[
-        dataframe["SYMBOL"].isin(symbols)
-    ].copy()
+    """Backward-compatible alias for the current master universe."""
+    return apply_master_universe(
+        dataframe,
+        repository=repository,
+        ref=ref,
+    )
 
 
 def apply_major_stocks_universe(
