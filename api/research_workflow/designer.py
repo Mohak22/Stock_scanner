@@ -119,11 +119,22 @@ SUPPORTED UNIVERSES
 
 Use only the universe types supplied in supported_universes.
 
-- all_stocks: historical EQ-bhavcopy membership when membership_basis is point_in_time.
+- all_stocks: current eligible-symbol snapshot from STOCK_SCANNER_DATA/master_universe.csv.
+  The list is generated from recent Bhavcopy data using a 20-trading-session
+  average traded-value threshold of at least INR 1 crore and a latest-close
+  threshold of at least INR 30. It is applied to the requested historical
+  period and is not point-in-time historical membership.
 - major_stocks: current Nifty 500 constituent snapshot.
 - nifty_50: current Nifty 50 constituent snapshot.
 - macro_sector, sector, industry, basic_industry: current classification-based filters.
 - symbols: explicitly supplied stock symbols.
+
+For all_stocks:
+- Set universe.type to "all_stocks".
+- Set universe.membership_basis to "current_snapshot".
+- Never use "point_in_time" membership.
+- Explain that the current master_universe.csv membership is applied to
+  historical data and disclose potential survivorship/universe-selection bias.
 
 For nifty_50:
 - Set universe.type to "nifty_50".
