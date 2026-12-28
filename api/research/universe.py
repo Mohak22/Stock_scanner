@@ -33,6 +33,9 @@ from api.data.github_data import ResearchDataRepository
 
 RESEARCH_UNIVERSE_PATH = "research_universe.csv"
 
+# Current eligible stock list generated from recent Bhavcopy liquidity.
+MASTER_UNIVERSE_PATH = "master_universe.csv"
+
 POINT_IN_TIME_UNIVERSE_PATH = "research_universe_history.csv"
 
 MAJOR_STOCKS_UNIVERSE_PATH = "raw/nifty_500_universe.csv"
@@ -77,6 +80,39 @@ def _load_constituent_universe(path: str, name: str) -> pd.DataFrame:
 
     if dataframe.empty:
         raise ValueError(f"{name} universe is empty.")
+
+    return dataframe
+
+
+def load_master_universe_dataframe(
+    repository: ResearchDataRepository | None = None,
+    ref: str | None = None,
+) -> pd.DataFrame:
+    """
+    Load the current eligible universe from STOCK_SCANNER_DATA.
+
+    The optional Git ref lets the research executor pin this file
+    to the same data-repository revision as the Bhavcopy history.
+    """
+    repository = repository or ResearchDataRepository()
+
+    dataframe = repository.load_csv(
+        MASTER_UNIVERSE_PATH,
+        ref=ref,
+    )
+
+    dataframe = _normalise_symbols(dataframe)
+
+    dataframe = (
+        dataframe.drop_duplicates(subset=["SYMBOL"])
+        .sort_values("SYMBOL")
+        .reset_index(drop=True)
+    )
+
+    if dataframe.empty:
+        raise ValueError(
+            "The current master_universe.csv contains no valid symbols."
+        )
 
     return dataframe
 
@@ -222,12 +258,14 @@ def load_research_universe() -> list[dict]:
 def get_research_universe() -> dict:
     rows = load_research_universe()
 
+    master_universe = load_master_universe_dataframe()
     major_stocks = load_major_stocks_universe_dataframe()
     nifty_50 = load_nifty_50_universe_dataframe()
 
     return {
         "universe": rows,
         "total_stocks": len(rows),
+        "master_universe_total": len(master_universe),
         "major_stocks_total": len(major_stocks),
         "nifty_50_total": len(nifty_50),
         "membership_basis": "current_snapshot_not_point_in_time",
@@ -274,65 +312,16 @@ def apply_point_in_time_universe(
     dataframe: pd.DataFrame,
 ) -> pd.DataFrame:
     """
-    Construct the historical all-stocks universe from dated NSE
-    equity bhavcopy records.
+    Legacy unrestricted-universe route is intentionally disabled.
 
-    This is a historical-tradability proxy, not an official
-    listing/delisting master.
+    Research requests must use the current master_universe.csv
+    snapshot through apply_research_universe().
     """
-
-    required_columns = {
-        "SYMBOL",
-        "SERIES",
-        "TIMESTAMP",
-    }
-
-    missing_columns = required_columns - set(dataframe.columns)
-
-    if missing_columns:
-        raise ValueError(
-            "Historical bhavcopy data is missing required columns: "
-            f"{sorted(missing_columns)}"
-        )
-
-    result = dataframe.copy()
-
-    result["TIMESTAMP"] = pd.to_datetime(
-        result["TIMESTAMP"],
-        errors="coerce",
-    ).dt.normalize()
-
-    result["SYMBOL"] = (
-        result["SYMBOL"]
-        .where(result["SYMBOL"].notna(), "")
-        .astype(str)
-        .str.strip()
-        .str.upper()
+    raise ValueError(
+        "Unrestricted point-in-time all-stocks research is disabled. "
+        "Use all_stocks with current_snapshot membership, which applies "
+        "STOCK_SCANNER_DATA/master_universe.csv."
     )
-
-    result["SERIES"] = (
-        result["SERIES"]
-        .where(result["SERIES"].notna(), "")
-        .astype(str)
-        .str.strip()
-        .str.upper()
-    )
-
-    valid_rows = (
-        result["TIMESTAMP"].notna()
-        & result["SYMBOL"].ne("")
-        & result["SERIES"].eq("EQ")
-    )
-
-    result = result.loc[valid_rows].copy()
-
-    if result.empty:
-        raise ValueError(
-            "No valid historical EQ-bhavcopy symbol/date records "
-            "remain. Point-in-time research cannot continue."
-        )
-
-    return result.reset_index(drop=True)
 
 
 def validate_bhavcopy_session_coverage(
@@ -377,12 +366,55 @@ def validate_bhavcopy_session_coverage(
         )
 
 
+def apply_master_universe(
+    dataframe: pd.DataFrame,
+    repository: ResearchDataRepository | None = None,
+    ref: str | None = None,
+) -> pd.DataFrame:
+    """
+    Filter historical Bhavcopy rows to the current master universe.
+
+    This intentionally applies today's eligible-symbol snapshot to
+    every requested historical date. Historical results can therefore
+    contain survivorship/universe-selection bias.
+    """
+    if "SYMBOL" not in dataframe.columns:
+        raise ValueError(
+            "Historical stock data must contain a SYMBOL column."
+        )
+
+    universe = load_master_universe_dataframe(
+        repository=repository,
+        ref=ref,
+    )
+    symbols = set(universe["SYMBOL"].tolist())
+
+    result = dataframe.copy()
+    result["SYMBOL"] = (
+        result["SYMBOL"]
+        .fillna("")
+        .astype(str)
+        .str.strip()
+        .str.upper()
+    )
+
+    return result.loc[
+        result["SYMBOL"].isin(symbols)
+    ].copy()
+
+
 def apply_research_universe(
     dataframe: pd.DataFrame,
     membership_basis: str,
+    repository: ResearchDataRepository | None = None,
+    ref: str | None = None,
 ) -> pd.DataFrame:
     if membership_basis == "current_snapshot":
-        return apply_current_snapshot_universe(dataframe)
+        return apply_master_universe(
+            dataframe,
+            repository=repository,
+            ref=ref,
+        )
 
     if membership_basis == "point_in_time":
         return apply_point_in_time_universe(dataframe)
