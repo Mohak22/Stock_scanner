@@ -41,22 +41,22 @@ class UniverseConfig(BaseModel):
 
     @model_validator(mode="after")
     def validate_membership_basis(self):
-        if self.membership_basis is None:
-            self.membership_basis = (
-                "point_in_time"
-                if self.type == "all_stocks"
-                else "current_snapshot"
-            )
+        # all_stocks is intentionally restricted to the current
+        # liquidity-screened master_universe.csv snapshot. Also
+        # normalize legacy saved requests that asked for point_in_time
+        # so they cannot accidentally re-enable unrestricted EQ stocks.
+        if self.type == "all_stocks":
+            self.membership_basis = "current_snapshot"
+            return self
 
-        if (
-            self.membership_basis == "point_in_time"
-            and self.type != "all_stocks"
-        ):
+        if self.membership_basis is None:
+            self.membership_basis = "current_snapshot"
+
+        if self.membership_basis == "point_in_time":
             raise ValueError(
-                "Point-in-time membership is currently supported "
-                "only for the 'all_stocks' universe. Historical "
-                "sector classifications and historical index "
-                "constituents are not yet available."
+                "Point-in-time membership is disabled. The all_stocks "
+                "universe now uses the current master_universe.csv "
+                "snapshot; other universes support current snapshots only."
             )
 
         return self
